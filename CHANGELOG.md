@@ -9,16 +9,14 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
 
 ### Fixed
 
-- **Status in the proposal.** A unit whose heading, bullet or `Status:` line
-  says done, complete, shipped, merged, released or cancelled (after a
-  separator, or in a `Status:` line above the first sub-heading) goes to
-  history; one that says "not started" is proposed `parked`. Qualified words
-  ("not complete", "partially done", "80% complete") and words inside a longer
-  phrase ("Complete the label printer") give no signal, and so does a done word
-  followed by anything but a date or a reference ("done, then reopened"). A done
-  unit with unchecked boxes stays `active` for the user to confirm. Each effort carries a `status_basis`, and
-  `history.units` lists the finished units with theirs, so the user confirms
-  every status. Unclear text stays `active` with "no status found".
+- **Status in the proposal.** Only explicit marks, `<name> — done`, a bare
+  `Status: done`, or all boxes checked close a unit and send it to history;
+  open work anywhere in the unit (an open box in any form, TODO, "remaining",
+  "pending") cancels that. "not started" proposes the unit `parked`. Anything
+  else, such as "done, see PR 4", "merged to main" or a checked `## Progress`
+  line, is proposed `active` for the user to confirm, and its `status_basis`
+  says "looks finished (...); confirm with the user". Each effort carries a
+  `status_basis`, and `history.units` lists the finished units with theirs.
 - **The active task.** `EXECUTION.md` is proposed for the effort of its title,
   or for a new effort with an empty `plan`, instead of going to history. A
   finished or parked unit of that title becomes `active`; a placeholder title

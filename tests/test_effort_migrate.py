@@ -80,20 +80,22 @@ class ProposeTests(MigrateBase):
     def test_open_and_finished_units(self):
         prop = self.propose()
         self.assertEqual([e["slug"] for e in prop["efforts"]],
-                         ["phase-aa-tax-tables", "phase-ad-billing-export", "phase-ae-ci-cache",
+                         ["phase-a-ledger-schema", "phase-aa-tax-tables", "phase-ad-billing-export", "phase-ae-ci-cache",
                           "phase-h-webhooks", "phase-i-retry-queue", "billing-platform-rework"])
         by = {e["slug"]: e for e in prop["efforts"]}
+        self.assertTrue(by["phase-a-ledger-schema"]["status_basis"].startswith("looks finished"))
         self.assertEqual(by["phase-ad-billing-export"]["title"], "Billing export")
         self.assertEqual(by["phase-ad-billing-export"]["status"], "active")
         start = self.plan_line("- **Phase AD")
         self.assertEqual(by["phase-ad-billing-export"]["plan"], [[start, self.plan_line("- **Phase AE") - 1]])
         hist = {n for a, b in prop["history"]["plan"] for n in range(a, b + 1)}
-        # finished: Phase A (Progress checkbox, not Phase AA), B (done mark), F (boxes), G (check mark)
-        for prefix in ("- **Phase A —", "- **Phase B", "## Phase F", "## Phase G", "## Purpose",
+        # finished: B (done mark), F (boxes), G (check mark); Phase A is only listed done in Progress,
+        # which is a hint, so it stays an effort
+        for prefix in ("- **Phase B", "## Phase F", "## Phase G", "## Purpose",
                        "## Constraints", "## Decision Log", "### Rejected", "## Backlog", "## Progress",
                        "## Outcome", "# PLAN"):
             self.assertIn(self.plan_line(prefix), hist, prefix)
-        for prefix in ("- **Phase AA", "## Phase H", "## Phase I"):
+        for prefix in ("- **Phase A —", "- **Phase AA", "## Phase H", "## Phase I"):
             self.assertNotIn(self.plan_line(prefix), hist, prefix)
         self.assertEqual(prop["history"]["slug"], "history")
         # EXECUTION.md is the active task: its own effort (empty plan), not history
@@ -170,7 +172,7 @@ class ApplyTests(MigrateBase):
         # an effort: header, verbatim range
         slug = "phase-ad-billing-export"
         folder = paths.effort_dir(self.proj, slug)
-        a, b = prop["efforts"][1]["plan"][0]
+        a, b = {e["slug"]: e for e in prop["efforts"]}[slug]["plan"][0]
         body = (folder / "PLAN.md").read_bytes()
         expected = b"".join(PLAN.splitlines(keepends=True)[a - 1:b])
         self.assertTrue(body.startswith(b"# PLAN \xe2\x80\x94 Billing export\n<!-- Split from .claude-work/current/PLAN.md on "))
@@ -185,7 +187,7 @@ class ApplyTests(MigrateBase):
         self.assertEqual((meta["status"], meta["archive_id"], meta["reason"]),
                          ("done", out["snapshot_id"], "finished before the split"))
         self.assertNotIn("history", [e["slug"] for e in effort.open_efforts(self.proj)])
-        self.assertEqual(len(effort.open_efforts(self.proj)), 6)
+        self.assertEqual(len(effort.open_efforts(self.proj)), 7)
         hist = paths.effort_dir(self.proj, "history")
         self.assertIn(b"## Purpose", (hist / "PLAN.md").read_bytes())
         active = paths.effort_dir(self.proj, "billing-platform-rework")
@@ -197,7 +199,7 @@ class ApplyTests(MigrateBase):
         resume = [self.plan_line("## Resume", EXEC), self.plan_line("## Status", EXEC) - 1]
         prop["history"]["execution"] = [[resume[1] + 1, len(EXEC.splitlines())]]
         prop["efforts"][-1]["execution"] = []    # the active-task effort gives EXECUTION.md up
-        prop["efforts"][1]["execution"] = [resume]
+        {e["slug"]: e for e in prop["efforts"]}["phase-ad-billing-export"]["execution"] = [resume]
         dropped = prop["efforts"][0]["plan"]
         prop["efforts"][0]["plan"] = []          # an edited proposal drops the range
         r = self.apply(prop)
@@ -298,7 +300,7 @@ class ApplyTests(MigrateBase):
             for name in ("PLAN.md", "EXECUTION.md"):
                 data = (paths.effort_dir(self.proj, slug) / name).read_bytes()
                 self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), (slug, name))
-        a, b = prop["efforts"][1]["plan"][0]
+        a, b = {e["slug"]: e for e in prop["efforts"]}["phase-ad-billing-export"]["plan"][0]
         self.assertTrue((paths.effort_dir(self.proj, "phase-ad-billing-export") / "PLAN.md").read_bytes()
                         .endswith(b"".join(crlf.splitlines(keepends=True)[a - 1:b])))
 
@@ -589,7 +591,7 @@ class StatusTests(MigrateBase):
             "phase-l-definition-of-done": "active", "phase-p-ladder": "active"})
         finished = [u["name"] for u in prop["history"]["units"]]
         for want in ("Phase A — Soil sensor", "Phase B — Pump timer", "Phase E — Leaf scanner",
-                     "Phase H — Fence lights", "Phase M — Shed door", "Phase N — Birdbath"):
+                     "Phase H — Fence lights", "Phase M — Shed door", "Phase N — Birdbath, done"):
             self.assertIn(want, finished)
         self.assertEqual(len(finished), 6, finished)
 
@@ -613,7 +615,7 @@ class StatusTests(MigrateBase):
                      "- **Phase X — Net — not complete**", "- **Phase X — Net — NOT DONE**"):
             self.put("PLAN.md", f"# P\n\n## Strategy\n{text}\n".encode())
             prop = self.propose()
-            self.assertEqual([e["slug"] for e in prop["efforts"]], ["phase-x-net"], text)
+            self.assertEqual(len(prop["efforts"]), 1, text)
             self.assertEqual(prop["efforts"][0]["status"], "active", text)
             self.assertEqual(prop["history"]["units"], [], text)
 
@@ -848,8 +850,8 @@ class StatusFixTests(MigrateBase):
 
     def test_done_forms_in_a_heading_still_finish(self):
         for h in ("## Phase 1 \u2014 DONE", "## Payments (Complete)", "## Payments \u2014 done 2026-09-01",
-                  "## Payments \u2705", "## Payments [x]", "## Payments (cancelled)", "## Payments (canceled)"):
-            _, status, hist = self.result(f"{h}\n- [x] todo\n")
+                  "## Payments \u2705", "## Payments (cancelled)", "## Payments (canceled)"):
+            _, status, hist = self.result(f"{h}\n- [x] a\n")
             self.assertEqual((status, len(hist)), ([], 1), h)
 
     def test_qualified_done_words_in_a_status_line_are_no_signal(self):
@@ -859,10 +861,13 @@ class StatusFixTests(MigrateBase):
             self.assertEqual((status, hist), (["active"], []), v)
 
     def test_status_line_forms(self):
-        for v in ("Done \u2705", "\u2705 Done", "Done (2026-10-01) \u2705", "done, see PR 4",
-                  "complete \u2014 merged in #12", "Shipped; see PR 9"):
+        for v in ("Done \u2705", "\u2705 Done", "Done (2026-10-01) \u2705"):
             _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [x] a\n")
             self.assertEqual((status, len(hist)), ([], 1), v)
+        for v in ("done, see PR 4", "complete \u2014 merged in #12", "Shipped; see PR 9"):   # hints only
+            prop, status, hist = self.result(f"## Payments\nStatus: {v}\n- [x] a\n")
+            self.assertEqual((status, hist), (["active"], []), v)
+            self.assertTrue(prop["efforts"][0]["status_basis"].startswith("looks finished"), v)
         for v in ("done criteria", "Unfinished", "Incomplete", "in progress"):
             _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [ ] a\n")
             self.assertEqual((status, hist), (["active"], []), v)
@@ -870,9 +875,10 @@ class StatusFixTests(MigrateBase):
         self.assertEqual((status, hist), (["parked"], []))
 
     def test_heading_forms_after_a_separator(self):
-        for h in ("## Payments \u2014 merged in #123", "## Payments: done, see PR 12"):
-            _, status, hist = self.result(f"{h}\n- [x] a\n")
-            self.assertEqual((status, len(hist)), ([], 1), h)
+        for h in ("## Payments \u2014 merged in #123", "## Payments: done, see PR 12"):   # hints only
+            prop, status, hist = self.result(f"{h}\n\nbody\n")
+            self.assertEqual((status, hist), (["active"], []), h)
+            self.assertTrue(prop["efforts"][0]["status_basis"].startswith("looks finished"), h)
         for h in ("## Payments \u2014 done criteria", "## Payments \u2014 Unfinished"):
             _, status, hist = self.result(f"{h}\n- [ ] a\n")
             self.assertEqual((status, hist), (["active"], []), h)
@@ -881,6 +887,8 @@ class StatusFixTests(MigrateBase):
         _, status, hist = self.result("## Payments\n### Step 1\nStatus: done\n### Step 2\nStatus: in progress\n- [ ] a\n")
         self.assertEqual((status, hist), (["active"], []))
         _, status, hist = self.result("## Payments\nStatus: done\n### Step 2\nStatus: in progress\n- [x] a\n")
+        self.assertEqual((status, hist), (["active"], []))   # "in progress" anywhere in the unit is open work
+        _, status, hist = self.result("## Payments\nStatus: done\n### Step 2\nStatus: ok\n- [x] a\n")
         self.assertEqual((status, len(hist)), ([], 1))
 
     def test_a_whole_heading_that_is_a_status_phrase(self):
@@ -949,13 +957,13 @@ class StatusReviewTests(MigrateBase):
         _, status, hist = self.result("## Done 2026-09-01\nNotes only\n")
         self.assertEqual((status, len(hist)), ([], 1))
         for text in ("## Payments \u2014 done\n- [ ] a\n", "## Payments \u2705\n- [ ] a\n",
-                     "## Payments [x]\n- [ ] a\n", "## Payments (done)\n- [ ] a\n",
+                     "## [x] Payments\n- [ ] a\n", "## Payments (done)\n- [ ] a\n",
                      "## Payments\nStatus: done\n- [ ] a\n"):
             prop, status, hist = self.result(text)
             self.assertEqual((status, hist), (["active"], []), text)
-            self.assertIn("unchecked boxes", prop["efforts"][0]["status_basis"], text)
+            self.assertEqual(prop["efforts"][0]["status_basis"], "looks finished but has open work; confirm with the user", text)
         _, status, hist = self.result("## Payments\n```\n- [ ] a\n```\nStatus: done\n")
-        self.assertEqual((status, len(hist)), ([], 1))   # a box inside code is not a box
+        self.assertEqual((status, hist), (["active"], []))   # a box inside code is open work too
 
     def test_a_done_word_followed_by_a_reversal_note_is_no_signal(self):
         for h in ("## Foo \u2014 done, then re-opened", "## Foo: shipped; rollback pending",
@@ -969,11 +977,10 @@ class StatusReviewTests(MigrateBase):
             self.assertEqual((status, hist), (["active"], []), v)
 
     def test_allowed_done_tails_still_finish(self):
-        for h in ("## Foo \u2014 done 2026-09-01", "## Payments \u2014 merged in #123", "## Payments: done, see PR 12",
-                  "## Foo \u2014 done (2026-10-01)", "## Foo \u2014 shipped via !7"):
+        for h in ("## Foo \u2014 done 2026-09-01", "## Foo \u2014 done (2026-10-01)"):
             _, status, hist = self.result(f"{h}\n\nbody\n")
             self.assertEqual((status, len(hist)), ([], 1), h)
-        for v in ("done, see PR 4", "complete \u2014 merged in #12", "Done (2026-10-01) \u2705", "shipped 2026-10-01"):
+        for v in ("Done (2026-10-01) \u2705", "shipped 2026-10-01"):
             _, status, hist = self.result(f"## Foo\nStatus: {v}\n")
             self.assertEqual((status, len(hist)), ([], 1), v)
         _, status, hist = self.result("## Foo\n**Status:** shipped 2026-10-01\n")
@@ -1138,13 +1145,156 @@ class StatusFinalReviewTests(MigrateBase):
                 prop, _, hist = self.result(text)
                 self.assertEqual(prop["history"]["units"], [])
 
-    def test_ticket_keys_versions_and_branches_still_finish(self):
+    def test_ticket_keys_versions_and_branches_are_hints_only(self):
         for text in ("## Trellis \u2014 done via GARD-12\n\nbody\n", "## Trellis \u2014 shipped in v1.4\n\nbody\n",
                      "## Trellis \u2014 released in 2.9.0\n\nbody\n", "## Trellis \u2014 merged to main\n\nbody\n",
                      "## Trellis\nStatus: shipped to production\n", "## Trellis\nStatus: done, see PR 4\n"):
             with self.subTest(text=text):
-                _, _, hist = self.result(text)
-                self.assertEqual(len(hist), 1)
+                prop, status, hist = self.result(text)
+                self.assertEqual((status, hist), (["active"], []))
+                self.assertTrue(prop["efforts"][0]["status_basis"].startswith("looks finished"))
+
+
+class NarrowDoneTests(MigrateBase):
+    """Only narrow, explicit evidence finishes a unit; every weaker signal keeps it an effort
+    and only shapes status_basis. A false "done" hides live work, a false "active" costs one
+    confirmation."""
+
+    def setUp(self):
+        super().setUp()
+        (self.cur / "EXECUTION.md").unlink()
+
+    def propose_text(self, text, raw=None):
+        self.put("PLAN.md", raw if raw is not None else _plan(text))
+        return self.propose()
+
+    def assertOpen(self, text, why=None, raw=None):
+        prop = self.propose_text(text, raw)
+        self.assertEqual([u["name"] for u in prop["history"]["units"]], [], why or text)
+        self.assertTrue(prop["efforts"], why or text)
+        return prop
+
+    def assertDone(self, text, why=None):
+        prop = self.propose_text(text)
+        self.assertEqual(len(prop["history"]["units"]), 1, why or text)
+        return prop
+
+    def test_progress_lines_never_finish_a_unit(self):
+        body = "## Phase 2 — Payments\nRemaining: refunds, tax.\n\n## Progress\n"
+        cases = {
+            "A": "- [x] Phase 2 kickoff\n- [ ] Phase 2 refunds\n- [ ] Phase 2 launch\n",
+            "B": "- [ ] Phase 2\n  - [x] Phase 2 schema\n  - [ ] Phase 2 refunds\n",
+            "C": "- [x] Phase 1 complete, moving to Phase 2\n",
+            "D": "- [x] Phase 1 (Phase 2 not started, blocked on vendor)\n",
+            "E": "- [x] Phase 2: not done, deferred\n",
+        }
+        for k, prog in cases.items():
+            with self.subTest(case=k):
+                self.assertOpen(body + prog)
+        plan = (body + cases["A"]).replace("\n", "\r\n")
+        self.assertOpen("", "A with CRLF and BOM", raw=("﻿# P\n\n" + plan.replace("\r\n", "\n")).replace("\n", "\r\n").encode("utf-8"))
+        with self.subTest(case="F"):
+            self.assertOpen("## Phase 2.1 — Schema\nRemaining: x.\n\n## Phase 2.2 — Backfill\nRemaining: y.\n\n"
+                            "## Progress\n- [x] Phase 2.1 schema\n")
+        with self.subTest(case="G"):
+            self.assertOpen("## Phase 2 — Payments\n- wire up refunds\n- TODO: tax\n\n## Progress\n- [x] Phase 2 kickoff\n")
+
+    def test_done_words_with_a_note_or_tail_are_not_done(self):
+        heads = ["## Trellis: complete in v2.1", "## Trellis — plan: complete in 3.0",
+                 "## Trellis — target: released in v3.0", "## Trellis — phase 1 of 3: shipped to prod",
+                 "## Trellis — step 1: done in v2.1", "## Trellis (1/3: merged to main)",
+                 "## Trellis — backend PR open; frontend: merged to main",
+                 "## Trellis — docs only: merged to main", "## To do: merged to main",
+                 "## Not done: merged to main", "## Trellis — done in v2.1; in v3.0",
+                 "## Trellis — step 1: done", "## Trellis — frontend: pending, backend: done",
+                 "## TRELLIS — DONE, STEP-2", "## Trellis — DONE, PHASE-1",
+                 "## Trellis — done in PHASE-1", "## Launch — shipped RC-1", "## Launch — shipped BETA-2",
+                 "## Trellis — done, M-1", "## Launch — done Q3-2026"]
+        heads += [f"## Trellis — {x}" for x in (
+            "done in v2 of the plan, v3 pending", "merged to main-line review", "done to main points",
+            "merged to develop", "shipped to prod 10%", "merged to main, deploy pending")]
+        for h in heads:
+            with self.subTest(heading=h):
+                self.assertOpen(f"{h}\nnotes\n")
+        for v in ("complete in v2.1", "DONE, STEP-2"):
+            with self.subTest(status=v):
+                self.assertOpen(f"## Trellis\nStatus: {v}\nnotes\n")
+
+    def test_open_boxes_in_any_form_cancel_a_done_mark(self):
+        forms = ["> - [ ] refunds", "- [  ] refunds", "- [] tax", "- [ ] refunds", "- [~] refunds",
+                 "- [-] tax", "- [/] vat", "| refunds | [ ] |", "-[ ] x", "• [ ] y", "– [ ] z",
+                 "a. [ ] w", "```\n- [ ] refunds\n```"]
+        for head in ("## Phase 2 — Payments ✅", "## Phase 2 — Payments — done"):
+            for f in forms:
+                with self.subTest(head=head, form=f):
+                    prop = self.assertOpen(f"{head}\n- [x] a\n{f}\n")
+                    self.assertEqual(prop["efforts"][0]["status_basis"],
+                                     "looks finished but has open work; confirm with the user")
+
+    def test_open_work_words_cancel_a_done_mark(self):
+        for w in ("TODO: tax", "fixme later", "Remaining: tax", "pending review", "not done yet", "not yet wired",
+                  "in progress", "WIP", "blocked on legal"):
+            with self.subTest(word=w):
+                self.assertOpen(f"## Payments ✅\n{w}\n")
+
+    def test_phase_heading_owns_the_open_work_of_its_bullets(self):
+        for head in ("### Phase 2 — Payments", "### Phase 2 — Payments ✅", "### Phase 2 — Payments — done"):
+            with self.subTest(head=head):
+                self.assertOpen(f"## Phases\n\n{head}\n- **Stripe**: wire up\n  - [ ] refunds\n- **Tax**\n  - [ ] vat\n\n"
+                                "## Progress\n- [x] Phase 2 kickoff\n")
+
+    def test_progress_words_inside_other_names_are_only_hints(self):
+        self.assertOpen("## Cleanup after Phase 1\nnotes\n\n## Progress\n- [x] Phase 1\n")
+        self.assertOpen("## Phase out legacy API\nnotes\n\n## Progress\n- [x] Announced: phase out starts in March\n")
+        self.assertOpen("## Phase 2 — Payments\n- [ ] x\n\n## Phase 2 — Payments\nnotes\n\n"
+                        "## Progress\n- [x] Phase 2 kickoff\n")
+
+    def test_an_execution_title_with_a_tail_stays_with_an_effort(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n"))
+        self.put("EXECUTION.md", "# EXECUTION — Trellis hotfix: merged to main (2026-11-10)\n\nbody\n".encode("utf-8"))
+        prop = self.propose()
+        self.assertEqual(prop["history"]["execution"], [])
+        self.assertEqual([e["execution"] for e in prop["efforts"]], [[], [[1, 3]]])
+        self.put("EXECUTION.md", "# EXECUTION — Trellis hotfix — done (2026-11-10)\n\nbody\n".encode("utf-8"))
+        self.assertEqual(self.propose()["history"]["execution"], [[1, 3]])
+
+    def test_narrow_evidence_finishes_a_unit(self):
+        for text in ("## Kettle descaler rollout — done", "## Kettle descaler rollout — done 2026-09-01",
+                     "## Kettle descaler rollout (done)", "## Phase 1 — Seed tray — done",
+                     "## Phase 1 — DONE", "## Payments (Complete)", "## Payments ✅", "## Done",
+                     "## Completed (2026-10-01)"):
+            with self.subTest(text=text):
+                self.assertDone(f"{text}\nnotes\n")
+        with self.subTest(text="bullet"):
+            self.assertDone("## Strategy\n- **Lantern importer** — done 2026-09-01\n")
+        for v in ("Done ✅", "shipped 2026-10-01"):
+            with self.subTest(status=v):
+                self.assertDone(f"## Kettle descaler rollout\nStatus: {v}\nnotes\n")
+        self.assertDone("## Kettle descaler rollout\n**Status:** shipped 2026-10-01\nnotes\n")
+        with self.subTest(text="boxes"):
+            self.assertDone("## Kettle descaler rollout\n- [x] a\n- [x] b\n")
+
+    def test_weak_signals_only_change_the_basis(self):
+        for v in ("done, see PR 4", "merged in #12", "shipped in v1.4"):
+            for text in (f"## Payments — {v}\nnotes\n", f"## Payments\nStatus: {v}\nnotes\n"):
+                with self.subTest(text=text):
+                    prop = self.assertOpen(text)
+                    self.assertEqual(prop["efforts"][0]["status"], "active")
+                    self.assertTrue(prop["efforts"][0]["status_basis"].startswith("looks finished"), text)
+        prop = self.assertOpen("## Phase 2 — Payments\nnotes\n\n## Progress\n- [x] Phase 2 kickoff\n")
+        self.assertEqual(prop["efforts"][0]["status"], "active")
+        self.assertTrue(prop["efforts"][0]["status_basis"].startswith("looks finished"))
+
+    def test_a_status_line_that_is_not_done_cancels_the_marks(self):
+        for head in ("## Payments ✅", "## Payments — done", "## Payments (done)"):
+            prop = self.assertOpen(f"{head}\nStatus: in review\n- [x] a\n")
+            self.assertEqual(prop["efforts"][0]["status_basis"], "its Status line does not say done; confirm with the user")
+
+    def test_crossed_marks_give_no_strong_evidence(self):
+        for text in ("## Payments ✅ ❌\nnotes\n", "## Payments — ~~done~~\nnotes\n",
+                     "## Payments\nStatus: done ✗\nnotes\n"):
+            with self.subTest(text=text):
+                self.assertOpen(text)
 
 
 if __name__ == "__main__":

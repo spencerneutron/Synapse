@@ -19,37 +19,40 @@ closed effort for the finished units: `slug`, `title`, `plan`, `execution`),
 `fact_candidates` (`line`, `text`) and `notes`.
 
 Each effort also has a `status` and a `status_basis`: the words that gave it
-that status. The rules, in order:
+that status. A false "done" hides live work and a false "active" costs one
+confirmation, so only narrow, explicit evidence finishes a unit (sends it to
+`history`):
 
-- A done mark in the heading (a check mark, `[x]`, "(done)", "(cancelled)")
-  finishes the unit.
-- A done word (done, complete, shipped, merged, released, cancelled) after a
-  separator at the end of the heading ("## Payments: done, see PR 12"), or in a
-  `Status:` line before the unit's first sub-heading, finishes it. Only a date
-  or a reference (PR 12, #12, !12, a ticket key like GARD-12, "in", "via" or "see" before it, "in v1.4" or "to main/prod") may follow
-  the word; any other text after it ("done, then reopened", "complete (except
-  search)", "done -> reopened") gives no signal. A whole heading counts only
-  when it is just the word, with a date at most ("## Done"; not "## Done —
-  remaining polish"). A qualifier before the word ("not", "partially", "not
-  fully", "80%"), a crossed word (❌) or a struck word (`~~done~~`) gives no
-  signal, and neither does a word inside a longer phrase ("Complete the label
-  printer"). A done word or mark with an unchecked box (`- [ ]`) in the unit
-  does not finish it: the unit stays `active` with the basis "it says done but
-  has unchecked boxes; confirm with the user".
-- "not started" in the same places parks the unit (`parked`).
-- Otherwise a unit finishes when all its checkboxes are checked, or when
-  `## Progress` lists its phase as done (Progress never closes a unit with open
-  boxes). An explicit `Status:` line that does
-  not say done overrides both.
-- Any other unit is `active` with the basis "no status found; confirm with the
-  user": unclear text stays active.
+- its own first line carries a mark: a check mark, its own checked box
+  (`- [x] **Label**`, `### [x] ...`), "(done)" or "(cancelled)";
+- its name is a done word, or `<name> — done` (also `-`, `:` or `(done)`), with a
+  date at most ("## Payments — done 2026-09-01", "## Phase 1 — DONE"; not
+  "done in v2", "merged to main", "step 1: done");
+- a `Status:` line before the unit's first sub-heading that is just a done word
+  (done, complete, finished, shipped, merged, released, cancelled), with a date
+  at most;
+- it has checkboxes and all are checked.
+
+Open work cancels all four: any open box in any form (`[ ]`, `[]`, `[~]`, in a
+table, a quote or a code fence) or the words TODO, FIXME, remaining, pending,
+"not done", "not yet", "in progress", WIP, blocked anywhere in the unit (for a
+phase heading, in the bullets under it too). So does a `Status:` line that does
+not say done, and a crossed mark (❌) or a struck word. Such a unit stays
+`active` with the basis "looks finished but has open work; confirm with the
+user" (or "its Status line does not say done; confirm with the user").
+
+Weaker hints only change the basis to "looks finished (...); confirm with the
+user" and never move the unit: a done word with a note ("done, see PR 4",
+"merged in #12", "shipped in v1.4") or a checked `## Progress` line that names
+its phase. "not started" parks the unit (`parked`). Any other unit is `active`
+with the basis "no status found; confirm with the user".
 
 `history.units` lists each finished unit (`name`, `plan` range, `basis`).
 `EXECUTION.md` is the one active task. It is matched to an effort by its
 title (the title equals the effort's title or name after normalizing case and
 punctuation); a matching finished or parked unit becomes `active` and leaves
 history. With no match it gets a new effort with an empty `plan`. A title that
-says done, or a template placeholder such as `<active task>`, sends it to
+is strictly `<name> — done` ("Trellis hotfix: merged to main" is not), or a template placeholder such as `<active task>`, sends it to
 history; if it is live, assign it to an effort by hand. `apply` ignores
 `status_basis` and `units`.
 

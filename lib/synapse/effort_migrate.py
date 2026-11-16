@@ -14,10 +14,15 @@ split); while current/ still matches it, propose and apply refuse unless given -
 make a fresh current/PLAN.md look like the pre-split copy). A later run without
 current/PLAN.md reports that the project is already split; it is not the "nothing here" case.
 
-Every unit gets a status from the words it carries (done words send it to history, "not
-started" parks it, anything else stays active) and a `status_basis` saying why; history lists
-its `units`. EXECUTION.md is the one active task: it goes to the effort of that name, or to a
-new effort, unless its title says done. Both keys are advisory: apply ignores them.
+Every unit gets a status and a `status_basis` saying why; history lists its `units`.
+Only narrow, explicit evidence sends a unit to history (its own mark, a name that ends in
+"- done", a bare "Status: done", or every checkbox checked), and open work in the unit cancels
+it. A weaker hint (a done word with a note, a checked Progress line) only changes the basis
+to "looks finished (...); confirm with the user"; the unit stays an effort, because a false
+"done" hides live work and a false "active" costs one confirmation. "Not started" parks a
+unit. EXECUTION.md is the one active task: it goes to the effort of that name, or to a new
+effort, unless its title is strictly "<name> - done". Both keys are advisory: apply ignores
+them.
 
 The proposal lists line ranges of PLAN.md and EXECUTION.md per effort; every line
 lands in exactly one effort or in the closed `history` effort. Apply copies the
@@ -57,40 +62,42 @@ HEAD = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
 BULLET = re.compile(r"^[-*+][ \t]+(?:\[[ xX]\][ \t]+)?\*\*(.+?)\*\*")
 CHECK = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\]")
 LISTITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*\S)")
-DONE_MARK = re.compile(r"✅|\[[xX]\]|\((?:done|cancell?ed)\)", re.I)
 _DONE_WORDS = r"done|complete|completed|finished|shipped|merged|released|cancelled|canceled"
-# a qualifier right before the word ("not", "partially", "not fully", "80%") means not done
-_NEG = (r"(?:(?:not|never|isn['’]t|wasn['’]t|partially|partly|almost|nearly|mostly|\d+%)[ \t]+)+"
-        r"(?:(?:yet|fully|quite|entirely)[ \t]+)*")
 # after the not-started phrase: nothing, a date, "on/in/as of <one token>", or a (note)
 _TAIL = r"(?:[ \t]+(?:on|in|as[ \t]+of)[ \t]+[\w./#-]+|[ \t]+\d[\d./-]*|[ \t]*\([^)]*\))?[ \t.!)\]]*$"
-# after a done word only an allowlist counts: a date, a PR / #N / !N reference ("in", "via" or
-# "see" before it), "on / as of <date>", another done word ("complete — merged in #12"), or a
-# parenthetical holding only dates and references. Any other word ("then", "but", "reopened",
-# "pending", "except", "2/3") leaves no signal, because a false "done" hides open work.
 _DATE = r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})"
-# A ticket key stays upper-case even under re.I, so "phase-1" or "step-2" is not a reference.
-_REF = r"(?:(?:PR|pull[ \t]+request)[ \t]*[#!]?\d+|[#!]\d+|(?-i:[A-Z][A-Z0-9]*-\d+))"
-_VER = r"v?\d+(?:\.\d+)+"
-_ITEM = (rf"(?:(?:(?:on|as[ \t]+of)[ \t]+)?{_DATE}|(?:in|via|see)[ \t]+{_REF}|{_REF}|in[ \t]+{_VER}"
-         rf"|to[ \t]+(?:main|master|prod|production)\b|(?:{_DONE_WORDS})\b"
-         rf"|\([ \t]*(?:{_DATE}|{_REF})(?:[ \t,;]+(?:{_DATE}|{_REF}))*[ \t]*\))")
-_GAP = r"(?:[ \t]*[,;—–(\[][ \t]*|[ \t]+-[ \t]+|[ \t]+)"
-_DTAIL = rf"(?:{_GAP}{_ITEM})*[ \t.!)\]]*$"
-# a heading that is only the status phrase, optionally with a date
-_WHOLE = rf"(?:[ \t]+(?:on[ \t]+)?{_DATE}|[ \t]*\([ \t]*{_DATE}[ \t]*\))?[ \t.!]*$"
+# an optional date, or a parenthesised one, after a done word
+_DT = rf"(?:[ ]+{_DATE}|[ ]*\([ ]*{_DATE}[ ]*\))?"
 _SEP = r"(?:[—–:(\[.,]|(?<=\s)-)[ \t]*"
 _NS = r"not[ \t]+(?:yet[ \t]+)?started\b(?:[ \t]+yet\b)?"
-SIG_DONE = re.compile(rf"{_SEP}(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_DTAIL}", re.I)
 SIG_NOT_STARTED = re.compile(rf"{_SEP}{_NS}{_TAIL}", re.I)
-STATUS_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*status[*_]*(?:[ \t]*:|[ \t]+[—–-][ \t]+)[ \t]*[*_]*[ \t]*(.+?)[ \t*_]*$", re.I)
-VALUE_DONE = re.compile(rf"^(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_DTAIL}", re.I)
-WHOLE_DONE = re.compile(rf"^(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_WHOLE}", re.I)
 VALUE_NOT_STARTED = re.compile(rf"^{_NS}{_TAIL}", re.I)
+STATUS_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*status[*_]*(?:[ \t]*:|[ \t]+[—–-][ \t]+)[ \t]*[*_]*[ \t]*(.+?)[ \t*_]*$", re.I)
 CROSSED = re.compile(r"[❌✗✖✘]")
 STRUCK = re.compile(rf"~~[^~]*?\b(?:{_DONE_WORDS})\b[^~]*?~~", re.I)
-PHASE = re.compile(r"\bPhase[ \t]+([A-Za-z0-9]+)", re.I)
+PHASE = re.compile(r"\bPhase[ \t]+([A-Za-z0-9]+(?:\.[0-9]+)*)", re.I)
 TITLE = re.compile(r"^(Phase[ \t]+[A-Za-z0-9]+)[ \t]*[—–:.\-]+[ \t]*(.+)$", re.I)
+
+# ---- what finishes a unit (only these; everything else is a hint for status_basis) ----
+# S1: its own first line carries a mark: a check mark, its own checked box, "(done)", "(cancelled)"
+OWN_BOX = re.compile(r"^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+\[[xX]\]")
+EXPLICIT = re.compile(r"✅|\((?:done|cancell?ed)\)", re.I)
+# S2: the name is just a done word, or "<name> <sep> <done word> [date]"
+PHASE_PREFIX = re.compile(r"^Phase[ ]+(?:\d+(?:\.\d+)?|[A-Za-z])(?:[ ]+[—–-][ ]+|:[ ]+|\.[ ]+)", re.I)
+NAME_PLAIN = re.compile(rf"^(?:{_DONE_WORDS}){_DT}\.?$", re.I)
+NAME_SEP = re.compile(rf"^(?P<name>\S.*?)(?P<sep>[ ][—–-][ ]|:[ ])(?:{_DONE_WORDS}){_DT}\.?$", re.I)
+NAME_PAREN = re.compile(rf"^(?P<name>\S.*?)(?P<sep>[ ]\()(?:{_DONE_WORDS})(?:[ ]+{_DATE})?\)\.?$", re.I)
+NAME_BAD_CHARS = re.compile(r"[—–:();,/]")
+NAME_BAD_WORDS = re.compile(r"\b(?:not|never|pending|todo|to[ ]do|wip|in[ ]progress|open|blocked|partial|partially|step|part|of)\b", re.I)
+# S3: a Status value that is just a done word, optionally with a date
+VALUE_DONE = re.compile(rf"^(?:{_DONE_WORDS}){_DT}\.?$", re.I)
+# open work cancels every strong signal, wherever it stands in the unit (code and quotes too)
+OPEN_BOX = re.compile(r"\[[^\]xX✓✔]{0,3}\]")
+OPEN_WORDS = re.compile(r"\b(?:TODO|FIXME|remaining|pending|not[ \t]+done|not[ \t]+yet|in[ \t]+progress|WIP|blocked)\b", re.I)
+# weak hint: a done word that is not negated or qualified
+DONE_WORD = re.compile(rf"\b(?:{_DONE_WORDS})\b", re.I)
+QUALIFIED = re.compile(r"\b(?:not|never|isn['’]t|wasn['’]t|partial|partially|partly|almost|nearly|mostly)\b|\d+%", re.I)
+CONFIRM = "; confirm with the user"
 
 
 # ---- reading ---------------------------------------------------------------
@@ -136,40 +143,55 @@ def _plain(line: str) -> str:
     return " ".join(re.sub(r"\*\*|__|`", "", line).split())
 
 
-def status_signal(text: str, value: bool = False, whole: bool = False) -> str | None:
-    """"done", "not started" or None for a line of text. A status word counts only after a
-    separator near the end of the line (— – : ( [ or a spaced dash), or, with value=True,
-    at the start (the value of a Status line); whole=True takes a whole heading, which counts
-    only when it is just the status phrase and a date. A negated, crossed-out or struck word,
-    and a done word followed by anything but a date or a reference, is no signal."""
-    if CROSSED.search(text) or STRUCK.search(text):
-        return None
-    text = " ".join("".join(c for c in text if unicodedata.category(c) not in ("So", "Cf")
-                            and c != "\ufe0f").split())
-    if value or whole:
-        if VALUE_NOT_STARTED.match(text):
-            return "not started"
-        m = (WHOLE_DONE if whole else VALUE_DONE).match(text)
-    else:
-        if SIG_NOT_STARTED.search(text):
-            return "not started"
-        m = SIG_DONE.search(text)
-    return "done" if m and not m.group("neg") else None
+def _bare(text: str) -> str:
+    """text without symbol (So), format (Cf) and emoji-selector characters, spaces collapsed."""
+    return " ".join("".join(c for c in text if unicodedata.category(c) not in ("So", "Cf")
+                            and c != "️").split())
+
+
+def _crossed(text: str) -> bool:
+    return bool(CROSSED.search(text) or STRUCK.search(text))
+
+
+def not_started(text: str, value: bool = False) -> bool:
+    """The text says "not started" after a separator near its end, or (value=True: a Status
+    value or a whole heading) at its start."""
+    if _crossed(text):
+        return False
+    text = _bare(text)
+    return bool(VALUE_NOT_STARTED.match(text) or (not value and SIG_NOT_STARTED.search(text)))
+
+
+def _name_done(text: str) -> int | None:
+    """S2: where the done phrase starts when `text` (a heading or bullet name) is just a done
+    word, or "<name> <sep> <done word> [date]" with a plain name; else None. The name holds no
+    - : ( ) ; , / and no status, negation or progress word. A leading "Phase <N>" is dropped."""
+    text = " ".join(text.split())
+    m = PHASE_PREFIX.match(text)
+    off = m.end() if m else 0
+    rest = text[off:]
+    if NAME_PLAIN.match(rest):
+        return off
+    m = NAME_SEP.match(rest) or NAME_PAREN.match(rest)
+    if m and not NAME_BAD_CHARS.search(m.group("name")) and not NAME_BAD_WORDS.search(m.group("name")):
+        return off + m.start("sep")
+    return None
+
+
+def _value_done(value: str) -> bool:
+    """S3: a Status value that is just a done word, with a date at most."""
+    return not _crossed(value) and bool(VALUE_DONE.match(_bare(value)))
+
+
+def _open_work(chunk: list[str]) -> bool:
+    return any(OPEN_BOX.search(l) or OPEN_WORDS.search(l) for l in chunk)
 
 
 def _strip_status(name: str) -> str:
-    """name without a trailing status phrase ("— not started", "(shipped 2026-03-01)")."""
-    for rx in (SIG_NOT_STARTED, SIG_DONE):
-        m = rx.search(name)
-        if m:
-            return name[:m.start()].strip(" .:,-—–([")
-    return name
-
-
-def _done_label(label: str) -> bool:
-    """The label carries a done mark (a check mark, [x], "(done)", "(cancelled)"); status
-    words are decided only by status_signal."""
-    return bool(DONE_MARK.search(label))
+    """name without a trailing status phrase ("- not started", "(shipped 2026-03-01)")."""
+    m = SIG_NOT_STARTED.search(name)
+    i = m.start() if m else _name_done(name)
+    return name[:i].strip(" .:,-—–([") if i else name
 
 
 def _unique(base: str, taken) -> str:
@@ -230,11 +252,11 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
                 starts.append({"at": i, "label": None})
             else:
                 sect = "other"
-                starts.append({"at": i, "label": name, "first": line})
+                starts.append({"at": i, "label": name, "first": line, "bullet": False})
         elif m and len(m.group(1)) == 3 and sect == "container":
-            starts.append({"at": i, "label": m.group(2), "first": line})
+            starts.append({"at": i, "label": m.group(2), "first": line, "bullet": False})
         elif sect == "container" and BULLET.match(line):
-            starts.append({"at": i, "label": BULLET.match(line).group(1), "first": line})
+            starts.append({"at": i, "label": BULLET.match(line).group(1), "first": line, "bullet": True})
         elif sect == "progress":
             c = CHECK.match(line)
             if c and c.group(1) in "xX":
@@ -250,48 +272,74 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
             continue
         end = starts[k + 1]["at"] if k + 1 < len(starts) else len(lines)
         label, first = s["label"], s["first"]
+        # a phase heading owns the bold bullets under it when looking for open work
+        family_end = end
+        if not s["bullet"]:
+            j = k + 1
+            while j < len(starts) and starts[j].get("bullet"):
+                j += 1
+            family_end = starts[j]["at"] if j < len(starts) else len(lines)
         body = [lines[j] for j in range(s["at"], end) if not code[j]]
         boxes = [CHECK.match(l).group(1) for l in body if CHECK.match(l)]
-        sig, sig_basis, has_status = None, "", False
+        value, has_status = "", False
         for l in body[1:]:
             if HEAD.match(l):   # a Status line below a sub-heading belongs to that step
                 break
             m = STATUS_LINE.match(l)
             if m:
-                has_status = True
-                sig = status_signal(m.group(1), value=True)
-                sig_basis = "its Status line says " + (sig or "")
+                value, has_status = m.group(1), True
                 break
-        if sig is None:
-            plain = _plain(first)
-            sig = status_signal(plain) or status_signal(plain, whole=True)
-            sig_basis = "its heading says " + (sig or "")
-        marked = _done_label(label) or bool(re.search(r"✅|\[[xX]\]", first))
-        boxed = bool(boxes) and all(b in "xX" for b in boxes)
-        unchecked = any(CHECK.match(l) and CHECK.match(l).group(1) == " " for l in body)
-        finished, basis, downgraded = False, "", False
-        if marked:
-            finished, basis = True, "its heading carries a done mark"
-        elif sig == "done":
-            finished, basis = True, sig_basis
-        elif has_status and sig != "done":
-            pass   # an explicit Status line wins over the checkbox and Progress rules
-        elif sig != "not started" and boxed:
-            finished, basis = True, "every checkbox in it is checked"
-        if finished and unchecked and (marked or sig == "done"):
-            finished, downgraded = False, True   # a done word with open boxes: ask, do not hide it
+        plain = _plain(first)
+        name_text = plain
+        if s["bullet"]:   # the text after the closing ** must start with a separator
+            after = " ".join(re.sub(r"\*\*|__|`", "", first[BULLET.match(first).end():]).split())
+            name_text = (label + ("" if after.startswith(":") else " ") + after
+                         if after[:1] in ("—", "–", ":", "(") or after.startswith("- ") else "")
+        ns_status = has_status and not_started(value, value=True)
+        ns = ns_status or not_started(plain)
+        crossed = _crossed(first) or (has_status and _crossed(value))
+        is_open = _open_work(lines[s["at"]:family_end])
+        # strong evidence (S1-S4); a Status line that is not S3's form cancels S1, S2 and S4
+        status_ok = has_status and _value_done(value)
+        status_other = has_status and not status_ok
+        strong = None
+        if not crossed:
+            if EXPLICIT.search(first) or OWN_BOX.match(first):
+                strong = "its heading carries a done mark"
+            elif status_ok:
+                strong = "its Status line says done"
+            elif name_text and _name_done(name_text) is not None:
+                strong = "its heading says done"
+            elif boxes and all(b in "xX" for b in boxes):
+                strong = "every checkbox in it is checked"
+            if status_other:
+                strong = None
+        finished = bool(strong) and not is_open and not ns
+        # weak hints only shape the basis
+        hint = None
+        if not crossed:
+            src, why = (value, "its Status line says done") if has_status else (plain, "its heading says done")
+            if DONE_WORD.search(src) and not QUALIFIED.search(src):
+                hint = why
         ph = PHASE.search(label)
-        if ph and not finished and not downgraded and not unchecked and sig != "not started" and not has_status:
-            ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9])", re.I)
+        if ph and not hint and not crossed:
+            ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9]|\.[0-9])", re.I)
             if any(ref.search(l) for l in progress):
-                finished, basis = True, "Progress lists it as done"
-        if not finished:
-            basis = ("it says done but has unchecked boxes; confirm with the user" if downgraded
-                     else sig_basis if sig == "not started"
-                     else "its Status line does not say done; confirm with the user" if has_status
-                     else "no status found; confirm with the user")
+                hint = "Progress lists it as checked"
+        if finished:
+            basis = strong
+        elif ns:
+            basis = "its " + ("Status line" if ns_status else "heading") + " says not started"
+        elif strong or (hint and is_open):
+            basis = "looks finished but has open work" + CONFIRM
+        elif hint:
+            basis = f"looks finished ({hint})" + CONFIRM
+        elif has_status:
+            basis = "its Status line does not say done" + CONFIRM
+        else:
+            basis = "no status found" + CONFIRM
         units.append({"start": s["at"], "end": end, "name": _strip_status(_clean(label)) or _clean(label), "finished": finished,
-                      "parked": sig == "not started" and not finished, "basis": basis})
+                      "parked": ns and not finished, "basis": basis})
     return units, facts
 
 
@@ -339,10 +387,9 @@ def _exec_title(raw: bytes | None) -> tuple[str | None, bool]:
         if not m:
             continue
         text = " ".join(re.sub(r"\*\*|__|`", "", m.group(1)).split())
-        done = status_signal(text) == "done"
         title = re.sub(r"^EXECUTION\b[ \t]*[—–:\-]*[ \t]*", "", text, flags=re.I)
         title = re.sub(r"[ \t]*\((?:\d{4}-\d{2}-\d{2}|<[^>]*>)\)$", "", title).strip(" .:—–-")
-        return (title or None), done
+        return (title or None), bool(title) and _name_done(title) is not None
     return None, False
 
 
