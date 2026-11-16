@@ -69,8 +69,11 @@ _TAIL = r"(?:[ \t]+(?:on|in|as[ \t]+of)[ \t]+[\w./#-]+|[ \t]+\d[\d./-]*|[ \t]*\(
 # parenthetical holding only dates and references. Any other word ("then", "but", "reopened",
 # "pending", "except", "2/3") leaves no signal, because a false "done" hides open work.
 _DATE = r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})"
-_REF = r"(?:(?:PR|pull[ \t]+request)[ \t]*[#!]?\d+|[#!]\d+|[A-Z][A-Z0-9]*-\d+)"
-_ITEM = (rf"(?:(?:(?:on|as[ \t]+of)[ \t]+)?{_DATE}|(?:in|via|see)[ \t]+{_REF}|{_REF}|(?:{_DONE_WORDS})\b"
+# A ticket key stays upper-case even under re.I, so "phase-1" or "step-2" is not a reference.
+_REF = r"(?:(?:PR|pull[ \t]+request)[ \t]*[#!]?\d+|[#!]\d+|(?-i:[A-Z][A-Z0-9]*-\d+))"
+_VER = r"v?\d+(?:\.\d+)+"
+_ITEM = (rf"(?:(?:(?:on|as[ \t]+of)[ \t]+)?{_DATE}|(?:in|via|see)[ \t]+{_REF}|{_REF}|in[ \t]+{_VER}"
+         rf"|to[ \t]+(?:main|master|prod|production)\b|(?:{_DONE_WORDS})\b"
          rf"|\([ \t]*(?:{_DATE}|{_REF})(?:[ \t,;]+(?:{_DATE}|{_REF}))*[ \t]*\))")
 _GAP = r"(?:[ \t]*[,;—–(\[][ \t]*|[ \t]+-[ \t]+|[ \t]+)"
 _DTAIL = rf"(?:{_GAP}{_ITEM})*[ \t.!)\]]*$"
@@ -278,7 +281,7 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
         if finished and unchecked and (marked or sig == "done"):
             finished, downgraded = False, True   # a done word with open boxes: ask, do not hide it
         ph = PHASE.search(label)
-        if ph and not finished and not downgraded and sig != "not started" and not has_status:
+        if ph and not finished and not downgraded and not unchecked and sig != "not started" and not has_status:
             ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9])", re.I)
             if any(ref.search(l) for l in progress):
                 finished, basis = True, "Progress lists it as done"

@@ -897,7 +897,9 @@ class StatusFixTests(MigrateBase):
                                       "## Progress\n- [x] Phase 2 kickoff\n")
         self.assertEqual((status, hist), (["active"], []))
         _, status, hist = self.result("## Phase 2 \u2014 Payments\n- [ ] a\n\n## Progress\n- [x] Phase 2 kickoff\n")
-        self.assertEqual((status, len(hist)), ([], 1))   # without a Status line the Progress rule still applies
+        self.assertEqual((status, hist), (["active"], []))   # Progress does not close a unit with open boxes
+        _, status, hist = self.result("## Phase 2 \u2014 Payments\n- [x] a\n\n## Progress\n- [x] Phase 2 kickoff\n")
+        self.assertEqual((status, len(hist)), ([], 1))   # all boxes checked: finished either way
 
     def test_bom_does_not_hide_the_first_heading(self):
         raw = "\ufeff## Payments \u2014 not started\n- [ ] x\n## Search\n- [ ] y\n".encode("utf-8")
@@ -1109,6 +1111,40 @@ class RetiredFolderTests(MigrateBase):
         sid = "2026-11-15-0900-pre-split"
         err = self.message_for([(sid, False), (f"{sid}-current", False), ("zz-later-effort", True)])
         self.assertIn(f"_closed/{sid}-current)", err)
+
+
+class StatusFinalReviewTests(MigrateBase):
+    def setUp(self):
+        super().setUp()
+        (self.cur / "EXECUTION.md").unlink()
+
+    def result(self, text):
+        self.put("PLAN.md", _plan(text))
+        prop = self.propose()
+        return prop, [e["status"] for e in prop["efforts"]], [u["name"] for u in prop["history"]["units"]]
+
+    def test_progress_does_not_close_a_phase_with_open_boxes(self):
+        prop, status, hist = self.result("## Phase 2 \u2014 Seed trays\n- [ ] water them\n- [ ] label them\n"
+                                         "## Progress\n- [x] Phase 2 kickoff\n")
+        self.assertEqual(prop["history"]["units"], [])
+        self.assertEqual(hist, [])
+        self.assertIn("active", status)
+
+    def test_lower_case_word_with_number_is_not_a_reference(self):
+        for text in ("## Trellis \u2014 done, phase-1\n\nbody\n", "## Trellis: shipped round-2\n\nbody\n",
+                     "## Trellis \u2014 merged, step-2\n\nbody\n", "## Trellis\nStatus: done, part-1\n",
+                     "## Trellis \u2014 done 10\n\nbody\n", "## Trellis \u2014 shipped in 2\n\nbody\n"):
+            with self.subTest(text=text):
+                prop, _, hist = self.result(text)
+                self.assertEqual(prop["history"]["units"], [])
+
+    def test_ticket_keys_versions_and_branches_still_finish(self):
+        for text in ("## Trellis \u2014 done via GARD-12\n\nbody\n", "## Trellis \u2014 shipped in v1.4\n\nbody\n",
+                     "## Trellis \u2014 released in 2.9.0\n\nbody\n", "## Trellis \u2014 merged to main\n\nbody\n",
+                     "## Trellis\nStatus: shipped to production\n", "## Trellis\nStatus: done, see PR 4\n"):
+            with self.subTest(text=text):
+                _, _, hist = self.result(text)
+                self.assertEqual(len(hist), 1)
 
 
 if __name__ == "__main__":

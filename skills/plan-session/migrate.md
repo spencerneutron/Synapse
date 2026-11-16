@@ -26,7 +26,7 @@ that status. The rules, in order:
 - A done word (done, complete, shipped, merged, released, cancelled) after a
   separator at the end of the heading ("## Payments: done, see PR 12"), or in a
   `Status:` line before the unit's first sub-heading, finishes it. Only a date
-  or a reference (PR 12, #12, !12, "in", "via" or "see" before it) may follow
+  or a reference (PR 12, #12, !12, a ticket key like GARD-12, "in", "via" or "see" before it, "in v1.4" or "to main/prod") may follow
   the word; any other text after it ("done, then reopened", "complete (except
   search)", "done -> reopened") gives no signal. A whole heading counts only
   when it is just the word, with a date at most ("## Done"; not "## Done —
@@ -38,7 +38,8 @@ that status. The rules, in order:
   has unchecked boxes; confirm with the user".
 - "not started" in the same places parks the unit (`parked`).
 - Otherwise a unit finishes when all its checkboxes are checked, or when
-  `## Progress` lists its phase as done. An explicit `Status:` line that does
+  `## Progress` lists its phase as done (Progress never closes a unit with open
+  boxes). An explicit `Status:` line that does
   not say done overrides both.
 - Any other unit is `active` with the basis "no status found; confirm with the
   user": unclear text stays active.
