@@ -4,12 +4,20 @@ effort_migrate.py — split .claude-work/current/ into effort folders.
 
   synapse effort migrate                      propose a split as JSON (read-only)
   synapse effort migrate --apply FILE         snapshot current/, then write the (edited) proposal
-  synapse effort migrate --retire-current     move current/'s planning files to efforts/_closed/<snapshot id>/
+  synapse effort migrate --retire-current     move current/'s planning files to efforts/_closed/<snapshot id>-current/
   synapse effort migrate --apply FILE --retire-current
   synapse effort migrate [--apply FILE] --again   split again although current/ was already split
 
 A successful apply writes efforts/.split.json (snapshot ID and the hashes of the files
 split); while current/ still matches it, propose and apply refuse unless given --again.
+--retire-current removes the marker once every file moved (a marker kept after that would
+make a fresh current/PLAN.md look like the pre-split copy). A later run without
+current/PLAN.md reports that the project is already split; it is not the "nothing here" case.
+
+Every unit gets a status from the words it carries (done words send it to history, "not
+started" parks it, anything else stays active) and a `status_basis` saying why; history lists
+its `units`. EXECUTION.md is the one active task: it goes to the effort of that name, or to a
+new effort, unless its title says done. Both keys are advisory: apply ignores them.
 
 The proposal lists line ranges of PLAN.md and EXECUTION.md per effort; every line
 lands in exactly one effort or in the closed `history` effort. Apply copies the
@@ -49,6 +57,17 @@ BULLET = re.compile(r"^[-*+][ \t]+(?:\[[ xX]\][ \t]+)?\*\*(.+?)\*\*")
 CHECK = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\]")
 LISTITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*\S)")
 DONE = re.compile(r"✅|\[[xX]\]|(?i:\(done\)|\bcomplete[d]?\b|\bshipped\b|\bcancell?ed\b)|\bDONE\b")
+_DONE_WORDS = r"done|complete|completed|finished|shipped|merged|released|cancelled|canceled"
+_NEG = r"(?:not|never)[ \t]+(?:yet[ \t]+)?"
+# after the status word: nothing, a date, "on/in/as of <one token>", or a (note)
+_TAIL = r"(?:[ \t]+(?:on|in|as[ \t]+of)[ \t]+[\w./-]+|[ \t]+\d[\d./-]*|[ \t]*\([^)]*\))?[ \t.!)\]]*$"
+_SEP = r"(?:[—–:(\[.,]|(?<=\s)-)[ \t]*"
+SIG_DONE = re.compile(rf"{_SEP}(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL}", re.I)
+SIG_NOT_STARTED = re.compile(rf"{_SEP}not[ \t]+(?:yet[ \t]+)?started\b{_TAIL}", re.I)
+STATUS_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*status[*_]*[ \t]*[:—–-]+[ \t]*[*_]*[ \t]*(.+?)[ \t*_]*$", re.I)
+VALUE_DONE = re.compile(rf"^(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL}", re.I)
+VALUE_NOT_STARTED = re.compile(rf"^not[ \t]+(?:yet[ \t]+)?started\b{_TAIL}", re.I)
+NEG_BEFORE = re.compile(r"\b(?:not|never)[ \t]+(?:yet[ \t]+)?$", re.I)
 PHASE = re.compile(r"\bPhase[ \t]+([A-Za-z0-9]+)", re.I)
 TITLE = re.compile(r"^(Phase[ \t]+[A-Za-z0-9]+)[ \t]*[—–:.\-]+[ \t]*(.+)$", re.I)
 
@@ -68,8 +87,63 @@ def _clean(text: str) -> str:
     return " ".join(text.split()).strip(" .:-—–")
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _cut(slug: str, n: int = 40) -> str:
+    """slug cut to n characters, at the last dash when the cut would fall inside a word."""
+    if len(slug) <= n:
+        return slug
+    if slug[n] != "-":
+        i = slug.rfind("-", 0, n)
+        if i > 0:
+            return slug[:i].strip("-")
+    return slug[:n].strip("-")
+
+
 def _slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+    return _cut(_norm(text))
+
+
+def _plain(line: str) -> str:
+    """A heading or bullet line without its marker, checkbox and emphasis marks."""
+    line = re.sub(r"^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", "", line)
+    return " ".join(re.sub(r"\*\*|__|`", "", line).split())
+
+
+def status_signal(text: str, value: bool = False) -> str | None:
+    """"done", "not started" or None for a line of text. A status word counts only after a
+    separator near the end of the line (— – : ( [ or a spaced dash), or, with value=True,
+    at the start (the value of a Status line). A negated word ("not complete") is no signal."""
+    text = " ".join(text.split())
+    if value:
+        if VALUE_NOT_STARTED.match(text):
+            return "not started"
+        m = VALUE_DONE.match(text)
+    else:
+        if SIG_NOT_STARTED.search(text):
+            return "not started"
+        m = SIG_DONE.search(text)
+    return "done" if m and not m.group("neg") else None
+
+
+def _strip_status(name: str) -> str:
+    """name without a trailing status phrase ("— not started", "(shipped 2026-03-01)")."""
+    for rx in (SIG_NOT_STARTED, SIG_DONE):
+        m = rx.search(name)
+        if m:
+            return name[:m.start()].strip(" .:,-—–([")
+    return name
+
+
+def _done_label(label: str) -> bool:
+    """The label carries a done mark; a word with "not" before it does not count."""
+    for m in DONE.finditer(label):
+        if m.group(0) not in ("✅", "[x]", "[X]") and NEG_BEFORE.search(label[:m.start()]):
+            continue
+        return True
+    return False
 
 
 def _unique(base: str, taken) -> str:
@@ -79,7 +153,7 @@ def _unique(base: str, taken) -> str:
     cand, n = base, 2
     while not paths.valid_slug(cand) or is_taken(cand):
         suffix = f"-{n}"
-        cand, n = base[:40 - len(suffix)].rstrip("-") + suffix, n + 1
+        cand, n = _cut(base, 40 - len(suffix)) + suffix, n + 1
     return cand
 
 
@@ -152,13 +226,34 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
         label, first = s["label"], s["first"]
         body = [lines[j] for j in range(s["at"], end) if not code[j]]
         boxes = [CHECK.match(l).group(1) for l in body if CHECK.match(l)]
-        finished = bool(DONE.search(label) or re.search(r"✅|\[[xX]\]", first)
-                        or (boxes and all(b in "xX" for b in boxes)))
+        sig, sig_basis = None, ""
+        for l in body[1:]:
+            m = STATUS_LINE.match(l)
+            if m:
+                sig = status_signal(m.group(1), value=True)
+                sig_basis = "its Status line says " + (sig or "")
+                break
+        if sig is None:
+            sig = status_signal(_plain(first))
+            sig_basis = "its heading says " + (sig or "")
+        marked = _done_label(label) or bool(re.search(r"✅|\[[xX]\]", first))
+        boxed = bool(boxes) and all(b in "xX" for b in boxes)
+        finished, basis = False, ""
+        if marked:
+            finished, basis = True, "its heading carries a done mark"
+        elif sig == "done":
+            finished, basis = True, sig_basis
+        elif sig != "not started" and boxed:
+            finished, basis = True, "every checkbox in it is checked"
         ph = PHASE.search(label)
-        if ph and not finished:
+        if ph and not finished and sig != "not started":
             ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9])", re.I)
-            finished = any(ref.search(l) for l in progress)
-        units.append({"start": s["at"], "end": end, "name": _clean(label), "finished": finished})
+            if any(ref.search(l) for l in progress):
+                finished, basis = True, "Progress lists it as done"
+        if not finished:
+            basis = sig_basis if sig == "not started" else "no status found; confirm with the user"
+        units.append({"start": s["at"], "end": end, "name": _strip_status(_clean(label)) or _clean(label), "finished": finished,
+                      "parked": sig == "not started" and not finished, "basis": basis})
     return units, facts
 
 
@@ -188,11 +283,39 @@ def _refuse_if_split(root, again: bool) -> None:
                           "--retire-current`, or pass --again to split it once more.")
 
 
+def _retired_folder(root) -> str | None:
+    """The newest efforts/_closed/ folder holding a retired PLAN.md, else None."""
+    try:
+        found = sorted(f for f in paths.closed_dir(root).iterdir() if (f / "PLAN.md").is_file())
+    except OSError:
+        return None
+    return effort._rel(found[-1]) if found else None
+
+
+def _exec_title(raw: bytes | None) -> tuple[str | None, bool]:
+    """(task title of EXECUTION.md or None, whether its title line says done)."""
+    for line in _text(raw or b""):
+        m = re.match(r"^#[ \t]+(.+?)\s*$", line)
+        if not m:
+            continue
+        text = " ".join(re.sub(r"\*\*|__|`", "", m.group(1)).split())
+        done = status_signal(text) == "done"
+        title = re.sub(r"^EXECUTION\b[ \t]*[—–:\-]*[ \t]*", "", text, flags=re.I)
+        title = re.sub(r"[ \t]*\((?:\d{4}-\d{2}-\d{2}|<[^>]*>)\)$", "", title).strip(" .:—–-")
+        return (None if not title or re.search(r"<[^>]*>", title) else title), done
+    return None, False
+
+
 def propose(root, again: bool = False) -> dict:
     _refuse_if_split(root, again)
     cur = paths.work_dir(root)
     plan_raw = _read(cur / "PLAN.md")
     if plan_raw is None:
+        if paths.efforts_dir(root).is_dir():
+            kept = _retired_folder(root)
+            raise EffortError("current/ holds no PLAN.md to split: this project already uses effort folders. "
+                              "Run `synapse effort list` to see them"
+                              + (f" (the old planning files are in {kept})." if kept else "."))
         raise EffortError("no .claude-work/current/PLAN.md to split")
     exec_raw = _read(cur / "EXECUTION.md")
     plan_lines = plan_raw.splitlines(keepends=True)
@@ -203,34 +326,64 @@ def propose(root, again: bool = False) -> dict:
         exec_n = len(exec_raw.splitlines(keepends=True))
         source["EXECUTION.md"] = {"sha256": _sha(exec_raw), "lines": exec_n}
 
-    used, efforts, taken = set(), [], set()
+    used, efforts, taken, finished = set(), [], set(), []
     free = lambda s: s in used or paths.effort_dir(root, s).exists()  # noqa: E731
     for u in units:
         if u["finished"]:
+            finished.append({"name": u["name"], "plan": [u["start"] + 1, u["end"]], "basis": u["basis"]})
             continue
         slug = _unique(_slugify(u["name"]), free)
         used.add(slug)
         t = TITLE.match(u["name"])
         title = (t.group(2) if t else u["name"]).strip(" .:-—–") or slug
-        efforts.append({"slug": slug, "title": title, "status": "active", "waiting_on": "",
+        efforts.append({"slug": slug, "title": title, "status": "parked" if u["parked"] else "active",
+                        "status_basis": u["basis"], "waiting_on": "",
                         "plan": [[u["start"] + 1, u["end"]]], "execution": []})
         taken.update(range(u["start"] + 1, u["end"] + 1))
     hist = _unique("history", free)
+    exec_where = ""
+    exec_to_history = bool(exec_n)
+    if exec_raw is not None and exec_raw.strip():
+        title, done = _exec_title(exec_raw)
+        if done:
+            exec_where = "its title says it is done"
+        else:
+            exec_to_history = False
+            title = title or "Active task from EXECUTION.md"
+            match = next((e for e in efforts if e["slug"] in (_norm(title), _slugify(title))
+                          or _norm(e["title"]) == _norm(title)), None)
+            if match:
+                match["execution"] = [[1, exec_n]]
+                exec_where = f"the effort {match['slug']}"
+            else:
+                slug = _unique(_slugify(title), free)
+                used.add(slug)
+                efforts.append({"slug": slug, "title": title, "status": "active",
+                                "status_basis": "the active task in EXECUTION.md", "waiting_on": "",
+                                "plan": [], "execution": [[1, exec_n]]})
+                exec_where = f"a new effort, {slug}, with an empty plan"
     history = {"slug": hist, "title": HISTORY_TITLE,
                "plan": _ranges(set(range(1, len(plan_lines) + 1)) - taken),
-               "execution": [[1, exec_n]] if exec_n else []}
+               "execution": [[1, exec_n]] if exec_to_history else [], "units": finished}
     covered = sum(b - a + 1 for e in efforts for a, b in e["plan"]) + sum(b - a + 1 for a, b in history["plan"])
     if covered != len(plan_lines):
         raise EffortError("internal error: the proposal does not cover every line of PLAN.md once")
-    notes = [f"{len(efforts)} open unit(s) became efforts; {len(units) - len(efforts)} finished unit(s) "
-             "and the standard sections are listed under history."]
+    parked = sum(e["status"] == "parked" for e in efforts)
+    notes = [f"{len(units) - len(finished)} open unit(s) became efforts ({parked} of them parked); "
+             f"{len(finished)} finished unit(s) and the standard sections are listed under history. "
+             "Each effort's status_basis says why it has that status; confirm the statuses."]
     if not efforts:
         notes.append("No open unit was found; edit the proposal to name the efforts, or start one with "
                      "`synapse effort start`.")
-    if exec_n:
-        notes.append("EXECUTION.md is not split: all of it is listed under history. Assign its parts "
-                     "(its `## Resume` among them) to the effort they belong to by moving their line "
-                     "ranges into that effort's `execution` list.")
+    if exec_where.startswith("its title"):
+        notes.append("EXECUTION.md is listed under history because its title says it is done. If it is "
+                     "the active task, move its line range into that effort's `execution` list.")
+    elif exec_where:
+        notes.append(f"EXECUTION.md is the active task and went to {exec_where}. To give parts of it "
+                     "(its `## Resume` among them) to other efforts, move their line ranges between "
+                     "the `execution` lists.")
+    elif exec_n:
+        notes.append("EXECUTION.md has no text: all of it is listed under history.")
     return {"version": VERSION, "source": source, "efforts": efforts, "history": history,
             "fact_candidates": facts, "notes": notes}
 
@@ -430,9 +583,9 @@ def _pre_split_id(root, r) -> str | None:
 
 def retire(root, sid, result: dict) -> dict:
     cur, closed = paths.work_dir(root), paths.closed_dir(root)
-    target, n = closed / sid, 1
+    target, n = closed / f"{sid}-current", 2   # not <sid>: the history effort sweeps there
     while target.exists():
-        target = closed / (f"{sid}-current" + (f"-{n}" if n > 1 else ""))
+        target = closed / f"{sid}-current-{n}"
         n += 1
     moved, left = [], []
     for name in RETIRE:
@@ -474,7 +627,7 @@ def main(argv: list[str]) -> int:
                     "proposal (read-only) with line ranges per effort. Edit it, then --apply it.")
     p.add_argument("--apply", metavar="FILE", help="snapshot current/, then write the proposal in FILE")
     p.add_argument("--retire-current", action="store_true",
-                   help="move current/'s planning files to efforts/_closed/<snapshot id>/")
+                   help="move current/'s planning files to efforts/_closed/<snapshot id>-current/")
     p.add_argument("--again", action="store_true",
                    help="split current/ even though it was already split and has not changed")
     args = p.parse_args(argv)

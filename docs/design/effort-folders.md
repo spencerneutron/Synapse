@@ -399,7 +399,9 @@ For an existing large `PLAN.md`, `synapse effort migrate`:
 4. **Retire the old files, on request.** `current/` is left as it is by
    default: another session may be using it. `synapse effort migrate
    --retire-current` (with `--apply` or later) moves its planning files to
-   `efforts/_closed/<snapshot-id>/` and removes the marker. Until then the index keeps its one
+   `efforts/_closed/<snapshot-id>-current/` (the history effort sweeps to
+   `efforts/_closed/<snapshot-id>/`) and removes the marker once every file moved. A later
+   `synapse effort migrate` without `current/PLAN.md` reports the project is already split. Until then the index keeps its one
    line about `current/`.
 
 **Constraints become Facts.** A session lists the project's Facts at start

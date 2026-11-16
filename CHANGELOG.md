@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.9.1 — 2026-11-16 — Fixes from the first large migration
+
+No store schema change. The `synapse effort migrate` proposal keeps version 1;
+a 2.9.0 proposal still applies. Found by one field run on Windows that split a
+653-line `PLAN.md` and a 127-line `EXECUTION.md`: the proposal opened 18
+efforts, all `active`, where 6 were open, 2 parked and the rest finished.
+
+### Fixed
+
+- **Status in the proposal.** A unit whose heading, bullet or `Status:` line
+  says done, complete, shipped, merged, released or cancelled goes to history;
+  one that says "not started" is proposed `parked`. Negated words ("not
+  complete") give no signal. Each effort carries a `status_basis`, and
+  `history.units` lists the finished units with theirs, so the user confirms
+  every status. Unclear text stays `active` with "no status found".
+- **The active task.** `EXECUTION.md` is proposed for the effort of its title,
+  or for a new effort with an empty `plan`, instead of going to history.
+- **Slugs** are cut at a word boundary, not mid-word at 40 characters.
+- **Second run after retiring.** `synapse effort migrate` now says the
+  project already uses effort folders, not "no PLAN.md to split". The docs
+  now say `--retire-current` removes `efforts/.split.json` on purpose.
+- **Closed folder names.** Retired `current/` files go to
+  `efforts/_closed/<snapshot id>-current/`, so the history effort keeps
+  `_closed/<snapshot id>/` instead of `<snapshot id>-2`. Folders from 2.9.0
+  keep their names.
+- **Doctor** reports `agent-models` once, naming every place that sets it
+  (a settings file's `env` also shows in the environment).
+
+### Docs
+
+- `synapse` is a Bash command; on Windows, run it from the Bash tool. INSTALL
+  names the PowerShell error (`CantActivateDocumentInPipeline`).
+
 ## 2.9.0 — 2026-11-16 — Effort folders
 
 No store schema change. A project with existing `.claude-work/current/` files

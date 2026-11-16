@@ -18,6 +18,16 @@ proposal is JSON with `version`, `source` (the `sha256` and `lines` of
 closed effort for the finished units: `slug`, `title`, `plan`, `execution`),
 `fact_candidates` (`line`, `text`) and `notes`.
 
+Each effort also has a `status` and a `status_basis`: the words that gave it
+that status. A unit whose heading or `Status:` line says done, complete,
+shipped, merged, released or cancelled goes to history; one that says "not
+started" is `parked`; every other unit is `active` with the basis "no status
+found; confirm with the user" (the tool does not guess). `history.units`
+lists each finished unit (`name`, `plan` range, `basis`). `EXECUTION.md` is
+the one active task: it is assigned to the effort of that name, or to a new
+effort with an empty `plan` (unless its title says done, then it stays in
+history). `apply` ignores `status_basis` and `units`.
+
 If `current/` was already split and has not changed since, this step and
 step 3 refuse and name the snapshot. Tell the user. Retire `current/`
 (step 5), or add `--again` to split it once more (it makes `-2` copies of
@@ -27,10 +37,17 @@ every effort, so only on the user's word).
 
 Show the user, in short form:
 
-- the proposed efforts: slug, title, the lines each takes
-- the finished units that go to `history`
-- where `EXECUTION.md` sections (its `## Resume` among them) would land
+- the proposed efforts: slug, title, the lines each takes, and each one's
+  `status` with its `status_basis`
+- the finished units that go to `history` (`history.units`, each with its
+  basis)
+- where `EXECUTION.md` landed (its `## Resume` among it) and whether parts of
+  it belong to other efforts
 - the Fact candidates
+
+Ask the user to confirm the status of every effort, starting with those whose
+basis is "no status found": a wrong status is the likeliest error in the
+proposal. Also ask whether any unit in `history.units` is not finished.
 
 Ask for corrections: rename a slug, merge two efforts, move a line range,
 assign a part of `EXECUTION.md` to the effort it belongs to. Edit the JSON to
@@ -49,7 +66,7 @@ hash, a title that is not text). Then fix the JSON, or re-run step 1 and
 start over. Before it writes anything, it snapshots `current/` into the
 archive as `<date>-pre-split`. When it succeeds it leaves `current/` as it
 was and records the split in `efforts/.split.json`; step 5 removes that
-record.
+record once every file has moved.
 
 ## 4. Constraints become Facts
 
@@ -75,9 +92,11 @@ says to retire it, run:
 synapse effort migrate --retire-current
 ```
 
-It moves the old planning files to `efforts/_closed/<snapshot id>/` and
+It moves the old planning files to `efforts/_closed/<snapshot id>-current/`
+(the history effort later moves to `efforts/_closed/<snapshot id>/`) and
 removes the split record. Until then the index keeps one line about
-`current/`.
+`current/`. After that, `synapse effort migrate` reports that the project
+already uses effort folders; use `synapse effort list`.
 
 Finish with `synapse effort resume <slug>` for the effort the user wants to
 work on.

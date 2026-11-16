@@ -16,7 +16,7 @@ install.
 | Need | Check | Notes |
 |------|-------|-------|
 | Claude Code 2.1.292+ (one-step CLI install) | `claude --version` | 2.1.275+ supports the one-step in-session `/plugin install`; older versions use the two-step install in step 2 |
-| bash | `bash --version` | macOS and Linux have it; on Windows, Claude Code uses Git Bash |
+| bash | `bash --version` | macOS and Linux have it; on Windows, Claude Code uses Git Bash. `synapse` is a Bash command: run it from the Bash tool, not the PowerShell tool or `cmd` |
 | Python 3.11+ | `python3 --version` (Windows: `python --version`) | Synapse picks the first 3.11+ it finds |
 | Ollama + `nomic-embed-text` | `ollama list` | Needed for recall and extraction |
 | Obsidian with its CLI on `PATH` (Obsidian mode only) | `obsidian --help` | Folder mode (`notes = "folder"`) needs nothing |
@@ -411,6 +411,7 @@ too.
 |---------|-------|-----|
 | Rules do not load in a new session | Plugin disabled, `disableAllHooks`, or managed hooks only | `claude plugin list`; `/synapse:doctor` |
 | `synapse: no Python 3.11+ found` | No suitable interpreter on `PATH` | macOS: `brew install python`; Windows: python.org installer, not the Microsoft Store |
+| `CantActivateDocumentInPipeline` from `synapse` (Windows) | `synapse` was run from PowerShell; `bin/synapse` is a Bash script with no extension, so PowerShell treats it as a document | Run it from the Bash tool (Git Bash) |
 | `error: DB not found` from recall | Setup has not run for this store | `/synapse:setup` |
 | `cannot reach Ollama` | Ollama is not running | `ollama serve` |
 | A team's notes never arrive | The background sync fails (credentials, network) | `synapse shared sync <team>` shows the git error; `/synapse:doctor` lists each team |
