@@ -534,15 +534,15 @@ STATUS_PLAN = """# PLAN — Garden gadgets
 
 ## Strategy
 - **Phase A — Soil sensor.** — done
-  - [ ] calibrate
+  - [x] calibrate
 - **Phase B — Pump timer** (shipped 2026-03-01)
-  - [ ] x
+  - [x] x
 - **Phase C — Valve mapper.** Not started
 - **Phase D — Drip plan** — not started
   - [ ] y
 - **Phase E — Leaf scanner**
   - Status: Completed
-  - [ ] z
+  - [x] z
 - **Phase F — Rain gauge**
   - **Status:** not done
   - [ ] w
@@ -557,7 +557,7 @@ STATUS_PLAN = """# PLAN — Garden gadgets
 - **Phase M — Shed door** — cancelled
 
 ## Phase N — Birdbath, done
-- [ ] a
+- [x] a
 ## Phase O — Wind vane — Not Yet Started
 - [ ] b
 ## Phase P — Ladder
@@ -849,7 +849,7 @@ class StatusFixTests(MigrateBase):
     def test_done_forms_in_a_heading_still_finish(self):
         for h in ("## Phase 1 \u2014 DONE", "## Payments (Complete)", "## Payments \u2014 done 2026-09-01",
                   "## Payments \u2705", "## Payments [x]", "## Payments (cancelled)", "## Payments (canceled)"):
-            _, status, hist = self.result(f"{h}\n- [ ] todo\n")
+            _, status, hist = self.result(f"{h}\n- [x] todo\n")
             self.assertEqual((status, len(hist)), ([], 1), h)
 
     def test_qualified_done_words_in_a_status_line_are_no_signal(self):
@@ -860,8 +860,8 @@ class StatusFixTests(MigrateBase):
 
     def test_status_line_forms(self):
         for v in ("Done \u2705", "\u2705 Done", "Done (2026-10-01) \u2705", "done, see PR 4",
-                  "complete \u2014 merged in #12", "Shipped; see notes"):
-            _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [ ] a\n")
+                  "complete \u2014 merged in #12", "Shipped; see PR 9"):
+            _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [x] a\n")
             self.assertEqual((status, len(hist)), ([], 1), v)
         for v in ("done criteria", "Unfinished", "Incomplete", "in progress"):
             _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [ ] a\n")
@@ -871,7 +871,7 @@ class StatusFixTests(MigrateBase):
 
     def test_heading_forms_after_a_separator(self):
         for h in ("## Payments \u2014 merged in #123", "## Payments: done, see PR 12"):
-            _, status, hist = self.result(f"{h}\n- [ ] a\n")
+            _, status, hist = self.result(f"{h}\n- [x] a\n")
             self.assertEqual((status, len(hist)), ([], 1), h)
         for h in ("## Payments \u2014 done criteria", "## Payments \u2014 Unfinished"):
             _, status, hist = self.result(f"{h}\n- [ ] a\n")
@@ -880,12 +880,12 @@ class StatusFixTests(MigrateBase):
     def test_a_sub_step_status_does_not_close_the_unit(self):
         _, status, hist = self.result("## Payments\n### Step 1\nStatus: done\n### Step 2\nStatus: in progress\n- [ ] a\n")
         self.assertEqual((status, hist), (["active"], []))
-        _, status, hist = self.result("## Payments\nStatus: done\n### Step 2\nStatus: in progress\n- [ ] a\n")
+        _, status, hist = self.result("## Payments\nStatus: done\n### Step 2\nStatus: in progress\n- [x] a\n")
         self.assertEqual((status, len(hist)), ([], 1))
 
     def test_a_whole_heading_that_is_a_status_phrase(self):
         for h in ("## Done", "## Finished", "## Completed"):
-            _, status, hist = self.result(f"{h}\n- [ ] a\n")
+            _, status, hist = self.result(f"{h}\n- [x] a\n")
             self.assertEqual((status, len(hist)), ([], 1), h)
         _, status, hist = self.result("## Not started\n- [ ] a\n")
         self.assertEqual((status, hist), (["parked"], []))
@@ -909,7 +909,8 @@ class StatusFixTests(MigrateBase):
         r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
         body = (paths.effort_dir(self.proj, "payments") / "PLAN.md").read_bytes()
-        self.assertIn(b"\xef\xbb\xbf## Payments", body)
+        self.assertNotIn(b"\xef\xbb\xbf", body)   # the BOM is not copied under the new header
+        self.assertIn(b"## Payments", body)
 
     def test_bom_execution_title_matches_its_effort(self):
         self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Payments\n- [ ] x\n"))
@@ -917,6 +918,100 @@ class StatusFixTests(MigrateBase):
         prop = self.propose()
         self.assertEqual([(e["slug"], e["execution"]) for e in prop["efforts"]],
                          [("search", []), ("payments", [[1, 3]])])
+
+
+class StatusReviewTests(MigrateBase):
+    """Round-two review fixes: a false "done" hides open work, so doubt gives no done signal."""
+
+    def setUp(self):
+        super().setUp()
+        (self.cur / "EXECUTION.md").unlink()
+
+    def result(self, text):
+        self.put("PLAN.md", _plan(text))
+        prop = self.propose()
+        return prop, [e["status"] for e in prop["efforts"]], [u["name"] for u in prop["history"]["units"]]
+
+    def test_done_word_heading_with_notes_and_open_boxes_stays_open(self):
+        plan = ("## Done \u2014 remaining polish\n- [ ] fix x\n## Shipped \u2014 follow-ups\n- [ ] y\n"
+                "## Kanban \u2014 Done, Doing, Todo\n- [ ] z\n## Launch checklist (done, todo, blocked)\n- [ ] q\n")
+        prop, status, hist = self.result(plan)
+        self.assertEqual((status, hist), (["active"] * 4, []))
+        self.assertEqual(prop["history"]["units"], [])
+
+    def test_a_bare_done_heading_still_finishes_and_open_boxes_downgrade_done(self):
+        _, status, hist = self.result("## Done\n- [x] a\n")
+        self.assertEqual((status, len(hist)), ([], 1))
+        _, status, hist = self.result("## Done\nNotes only\n")
+        self.assertEqual((status, len(hist)), ([], 1))
+        _, status, hist = self.result("## Done 2026-09-01\nNotes only\n")
+        self.assertEqual((status, len(hist)), ([], 1))
+        for text in ("## Payments \u2014 done\n- [ ] a\n", "## Payments \u2705\n- [ ] a\n",
+                     "## Payments [x]\n- [ ] a\n", "## Payments (done)\n- [ ] a\n",
+                     "## Payments\nStatus: done\n- [ ] a\n"):
+            prop, status, hist = self.result(text)
+            self.assertEqual((status, hist), (["active"], []), text)
+            self.assertIn("unchecked boxes", prop["efforts"][0]["status_basis"], text)
+        _, status, hist = self.result("## Payments\n```\n- [ ] a\n```\nStatus: done\n")
+        self.assertEqual((status, len(hist)), ([], 1))   # a box inside code is not a box
+
+    def test_a_done_word_followed_by_a_reversal_note_is_no_signal(self):
+        for h in ("## Foo \u2014 done, then re-opened", "## Foo: shipped; rollback pending",
+                  "## Foo \u2014 complete (except search)", "## Foo \u2014 merged, but reverted",
+                  "## Foo \u2014 completed - pending QA", "## Foo - Complete - 2/3 tasks",
+                  "## Foo: done (reverted 2026-11-02)"):
+            _, status, hist = self.result(f"{h}\n\nbody\n")
+            self.assertEqual((status, hist), (["active"], []), h)
+        for v in ("done, then reopened", "shipped; rollback pending", "merged, reverted later"):
+            _, status, hist = self.result(f"## Foo\nStatus: {v}\n")
+            self.assertEqual((status, hist), (["active"], []), v)
+
+    def test_allowed_done_tails_still_finish(self):
+        for h in ("## Foo \u2014 done 2026-09-01", "## Payments \u2014 merged in #123", "## Payments: done, see PR 12",
+                  "## Foo \u2014 done (2026-10-01)", "## Foo \u2014 shipped via !7"):
+            _, status, hist = self.result(f"{h}\n\nbody\n")
+            self.assertEqual((status, len(hist)), ([], 1), h)
+        for v in ("done, see PR 4", "complete \u2014 merged in #12", "Done (2026-10-01) \u2705", "shipped 2026-10-01"):
+            _, status, hist = self.result(f"## Foo\nStatus: {v}\n")
+            self.assertEqual((status, len(hist)), ([], 1), v)
+        _, status, hist = self.result("## Foo\n**Status:** shipped 2026-10-01\n")
+        self.assertEqual((status, len(hist)), ([], 1))
+
+    def test_arrows_crossed_and_struck_words_are_no_signal(self):
+        for v in ("done -> reopened", "done \u2192 reopened", "~~done~~", "\u274c done", "done \u274c",
+                  "\u2717 done", "~~done~~ reopened"):
+            _, status, hist = self.result(f"## Foo\nStatus: {v}\n")
+            self.assertEqual((status, hist), (["active"], []), v)
+        _, status, hist = self.result("## Foo \u2014 done \u274c\n\nbody\n")
+        self.assertEqual((status, hist), (["active"], []))
+
+    def test_a_generic_type_in_the_execution_title_is_not_a_placeholder(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n"))
+        self.put("EXECUTION.md", "# EXECUTION \u2014 Port Vec<T> to the new API (2026-11-10)\n\nbody\n".encode("utf-8"))
+        prop = self.propose()
+        self.assertEqual([(e["slug"], e["execution"]) for e in prop["efforts"]],
+                         [("search", []), ("port-vec-t-to-the-new-api", [[1, 3]])])
+        self.assertEqual(prop["history"]["execution"], [])
+        self.put("EXECUTION.md", "# EXECUTION \u2014 <active task> (<date>)\n\nbody\n".encode("utf-8"))
+        self.assertEqual(self.propose()["history"]["execution"], [[1, 3]])
+
+    def test_status_quo_is_not_a_status_line(self):
+        _, status, hist = self.result("## Payments\nStatus-quo analysis first\n- [x] a\n")
+        self.assertEqual((status, len(hist)), ([], 1))   # the checkbox rule still applies
+        for line in ("Status - done", "Status \u2014 done", "**Status** \u2014 done", "- Status: done"):
+            _, status, hist = self.result(f"## Payments\n{line}\n- [x] a\n")
+            self.assertEqual((status, len(hist)), ([], 1), line)
+
+    def test_bom_is_not_copied_into_the_effort(self):
+        raw = "\ufeff## Payments \u2014 not started\n- [ ] x\n## Search\n- [ ] y\n".encode("utf-8")
+        self.put("PLAN.md", raw)
+        prop = self.propose()
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pay = (paths.effort_dir(self.proj, "payments") / "PLAN.md").read_bytes()
+        sea = (paths.effort_dir(self.proj, "search") / "PLAN.md").read_bytes()
+        self.assertNotIn(b"\xef\xbb\xbf", pay + sea)
+        self.assertTrue(pay.endswith("## Payments \u2014 not started\n- [ ] x\n".encode("utf-8")))
 
 
 class ActiveTaskMatchTests(MigrateBase):

@@ -25,10 +25,17 @@ that status. The rules, in order:
   finishes the unit.
 - A done word (done, complete, shipped, merged, released, cancelled) after a
   separator at the end of the heading ("## Payments: done, see PR 12"), or in a
-  `Status:` line before the unit's first sub-heading, finishes it. A whole
-  heading that is one such word ("## Done") counts too. A qualifier before
-  the word ("not", "partially", "not fully", "80%") gives no signal, and
-  neither does a word inside a longer phrase ("Complete the label printer").
+  `Status:` line before the unit's first sub-heading, finishes it. Only a date
+  or a reference (PR 12, #12, !12, "in", "via" or "see" before it) may follow
+  the word; any other text after it ("done, then reopened", "complete (except
+  search)", "done -> reopened") gives no signal. A whole heading counts only
+  when it is just the word, with a date at most ("## Done"; not "## Done —
+  remaining polish"). A qualifier before the word ("not", "partially", "not
+  fully", "80%"), a crossed word (❌) or a struck word (`~~done~~`) gives no
+  signal, and neither does a word inside a longer phrase ("Complete the label
+  printer"). A done word or mark with an unchecked box (`- [ ]`) in the unit
+  does not finish it: the unit stays `active` with the basis "it says done but
+  has unchecked boxes; confirm with the user".
 - "not started" in the same places parks the unit (`parked`).
 - Otherwise a unit finishes when all its checkboxes are checked, or when
   `## Progress` lists its phase as done. An explicit `Status:` line that does

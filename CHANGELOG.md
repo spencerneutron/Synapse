@@ -14,7 +14,9 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
   separator, or in a `Status:` line above the first sub-heading) goes to
   history; one that says "not started" is proposed `parked`. Qualified words
   ("not complete", "partially done", "80% complete") and words inside a longer
-  phrase ("Complete the label printer") give no signal. Each effort carries a `status_basis`, and
+  phrase ("Complete the label printer") give no signal, and so does a done word
+  followed by anything but a date or a reference ("done, then reopened"). A done
+  unit with unchecked boxes stays `active` for the user to confirm. Each effort carries a `status_basis`, and
   `history.units` lists the finished units with theirs, so the user confirms
   every status. Unclear text stays `active` with "no status found".
 - **The active task.** `EXECUTION.md` is proposed for the effort of its title,
