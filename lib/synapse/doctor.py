@@ -420,8 +420,13 @@ def check_subagent_models(rep: Report, project_dir: Path) -> None:
             setting.append((where, model))
     if forcing:
         names = ", ".join(w for w, _ in forcing)
-        model = next((m for _, m in forcing if m), None) or (setting[0][1] if setting else None)
-        runs_on = f"CLAUDE_CODE_SUBAGENT_MODEL={model}" if model else "the main conversation's model"
+        models = {m for _, m in setting}
+        if len(models) > 1:   # sources disagree: list each with its model, so none is dropped
+            runs_on = ("one of the CLAUDE_CODE_SUBAGENT_MODEL values (set in: "
+                       + ", ".join(f"{w} ({m})" for w, m in setting) + ")")
+        else:
+            model = next((m for _, m in forcing if m), None) or (setting[0][1] if setting else None)
+            runs_on = f"CLAUDE_CODE_SUBAGENT_MODEL={model}" if model else "the main conversation's model"
         rep.add("warn", "agent-models", f"{names} forces sub-agent models "
                 f"(CLAUDE_CODE_SUBAGENT_MODEL_FORCE); every sub-agent runs on {runs_on}, "
                 "so Synapse's role models are ignored",

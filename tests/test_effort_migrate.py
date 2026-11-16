@@ -698,14 +698,23 @@ class ExecutionAssignmentTests(MigrateBase):
         self.assertEqual(total.count(b"- b\n"), 1)
         self.assertEqual(self.cli_migrate().returncode, 1)   # split marker still guards
 
-    def test_placeholder_or_missing_title_uses_default(self):
+    def test_missing_title_uses_default(self):
         self.put("PLAN.md", EXEC_PLAN.encode())
-        for ex in (b"# EXECUTION \xe2\x80\x94 <active task> (<YYYY-MM-DD>)\n\nbody\n", b"no heading\nbody\n",
-                   b"# EXECUTION\nbody\n"):
+        for ex in (b"no heading\nbody\n", b"# EXECUTION\nbody\n"):
             self.put("EXECUTION.md", ex)
             new = self.propose()["efforts"][-1]
             self.assertEqual(new["title"], "Active task from EXECUTION.md", ex)
             self.assertEqual(new["slug"], "active-task-from-execution-md", ex)
+
+    def test_placeholder_title_goes_to_history_with_a_note(self):
+        self.put("PLAN.md", EXEC_PLAN.encode())
+        for ex in (b"# EXECUTION \xe2\x80\x94 <active task> (<YYYY-MM-DD>)\n\nbody\n",
+                   b"# EXECUTION \xe2\x80\x94 <anything at all>\n\nbody\n"):
+            self.put("EXECUTION.md", ex)
+            prop = self.propose()
+            self.assertEqual([e["slug"] for e in prop["efforts"]], ["phase-a-importer", "phase-b-exporter"], ex)
+            self.assertEqual(prop["history"]["execution"], [[1, 3]], ex)
+            self.assertTrue(any("placeholder" in n and "assign" in n for n in prop["notes"]), prop["notes"])
 
     def test_blank_execution_stays_in_history(self):
         self.put("PLAN.md", EXEC_PLAN.encode())
@@ -812,6 +821,199 @@ class ClosedFolderNameTests(MigrateBase):
         self.assertEqual(out["left"], [])
         self.assertTrue(out["folder"].endswith("-current"), out["folder"])
         self.assertEqual((closed / sid / "PLAN.md").read_bytes(), b"# old\n")   # untouched
+
+
+def _plan(body):
+    return f"# P\n\n{body}".encode()
+
+
+class StatusFixTests(MigrateBase):
+    def setUp(self):
+        super().setUp()
+        (self.cur / "EXECUTION.md").unlink()
+
+    def result(self, text):
+        self.put("PLAN.md", _plan(text))
+        prop = self.propose()
+        return prop, [e["status"] for e in prop["efforts"]], [u["name"] for u in prop["history"]["units"]]
+
+    def test_status_words_inside_an_open_heading_stay_open(self):
+        for h in ("## Phase 2: Complete the biscuit tin label printer", "## Auto-complete search box",
+                  "## Completed-orders report", "## Shipped items export", "## Cancelled orders export",
+                  "## Payments \u2014 not fully complete", "## Payments \u2014 isn't complete yet",
+                  "## Payments \u2014 partially complete", "## Payments \u2014 80% complete",
+                  "## Definition of DONE"):
+            _, status, hist = self.result(f"{h}\n- [ ] todo\n")
+            self.assertEqual((status, hist), (["active"], []), h)
+
+    def test_done_forms_in_a_heading_still_finish(self):
+        for h in ("## Phase 1 \u2014 DONE", "## Payments (Complete)", "## Payments \u2014 done 2026-09-01",
+                  "## Payments \u2705", "## Payments [x]", "## Payments (cancelled)", "## Payments (canceled)"):
+            _, status, hist = self.result(f"{h}\n- [ ] todo\n")
+            self.assertEqual((status, len(hist)), ([], 1), h)
+
+    def test_qualified_done_words_in_a_status_line_are_no_signal(self):
+        for v in ("partially complete", "not fully done", "almost done", "nearly complete", "80% complete",
+                  "isn't complete yet", "mostly done"):
+            _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [x] a\n")
+            self.assertEqual((status, hist), (["active"], []), v)
+
+    def test_status_line_forms(self):
+        for v in ("Done \u2705", "\u2705 Done", "Done (2026-10-01) \u2705", "done, see PR 4",
+                  "complete \u2014 merged in #12", "Shipped; see notes"):
+            _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [ ] a\n")
+            self.assertEqual((status, len(hist)), ([], 1), v)
+        for v in ("done criteria", "Unfinished", "Incomplete", "in progress"):
+            _, status, hist = self.result(f"## Payments\nStatus: {v}\n- [ ] a\n")
+            self.assertEqual((status, hist), (["active"], []), v)
+        _, status, hist = self.result("## Payments\nStatus: Not started yet\n- [ ] a\n")
+        self.assertEqual((status, hist), (["parked"], []))
+
+    def test_heading_forms_after_a_separator(self):
+        for h in ("## Payments \u2014 merged in #123", "## Payments: done, see PR 12"):
+            _, status, hist = self.result(f"{h}\n- [ ] a\n")
+            self.assertEqual((status, len(hist)), ([], 1), h)
+        for h in ("## Payments \u2014 done criteria", "## Payments \u2014 Unfinished"):
+            _, status, hist = self.result(f"{h}\n- [ ] a\n")
+            self.assertEqual((status, hist), (["active"], []), h)
+
+    def test_a_sub_step_status_does_not_close_the_unit(self):
+        _, status, hist = self.result("## Payments\n### Step 1\nStatus: done\n### Step 2\nStatus: in progress\n- [ ] a\n")
+        self.assertEqual((status, hist), (["active"], []))
+        _, status, hist = self.result("## Payments\nStatus: done\n### Step 2\nStatus: in progress\n- [ ] a\n")
+        self.assertEqual((status, len(hist)), ([], 1))
+
+    def test_a_whole_heading_that_is_a_status_phrase(self):
+        for h in ("## Done", "## Finished", "## Completed"):
+            _, status, hist = self.result(f"{h}\n- [ ] a\n")
+            self.assertEqual((status, len(hist)), ([], 1), h)
+        _, status, hist = self.result("## Not started\n- [ ] a\n")
+        self.assertEqual((status, hist), (["parked"], []))
+
+    def test_explicit_status_beats_checkboxes_and_progress(self):
+        _, status, hist = self.result("## Phase 2 \u2014 Payments\nStatus: in progress\n- [x] a\n- [x] b\n")
+        self.assertEqual((status, hist), (["active"], []))
+        _, status, hist = self.result("## Phase 2 \u2014 Payments\nStatus: in progress\n- [ ] a\n\n"
+                                      "## Progress\n- [x] Phase 2 kickoff\n")
+        self.assertEqual((status, hist), (["active"], []))
+        _, status, hist = self.result("## Phase 2 \u2014 Payments\n- [ ] a\n\n## Progress\n- [x] Phase 2 kickoff\n")
+        self.assertEqual((status, len(hist)), ([], 1))   # without a Status line the Progress rule still applies
+
+    def test_bom_does_not_hide_the_first_heading(self):
+        raw = "\ufeff## Payments \u2014 not started\n- [ ] x\n## Search\n- [ ] y\n".encode("utf-8")
+        self.put("PLAN.md", raw)
+        prop = self.propose()
+        self.assertEqual([(e["slug"], e["status"]) for e in prop["efforts"]],
+                         [("payments", "parked"), ("search", "active")])
+        self.assertEqual(prop["source"]["PLAN.md"]["sha256"], hashlib.sha256(raw).hexdigest())
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        body = (paths.effort_dir(self.proj, "payments") / "PLAN.md").read_bytes()
+        self.assertIn(b"\xef\xbb\xbf## Payments", body)
+
+    def test_bom_execution_title_matches_its_effort(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Payments\n- [ ] x\n"))
+        self.put("EXECUTION.md", "\ufeff# EXECUTION \u2014 Payments (2026-11-10)\n\nbody\n".encode("utf-8"))
+        prop = self.propose()
+        self.assertEqual([(e["slug"], e["execution"]) for e in prop["efforts"]],
+                         [("search", []), ("payments", [[1, 3]])])
+
+
+class ActiveTaskMatchTests(MigrateBase):
+    def test_active_task_unit_marked_done_by_progress_becomes_an_effort(self):
+        self.put("PLAN.md", _plan("## Phase 2 \u2014 Payments\nStatus: in progress\n- [ ] a\n\n"
+                                  "## Progress\n- [x] Phase 2 kickoff\n"))
+        self.put("EXECUTION.md", b"# EXECUTION \xe2\x80\x94 Payments (2026-11-10)\n\nbody\n")
+        prop = self.propose()
+        self.assertEqual([(e["slug"], e["status"], e["execution"]) for e in prop["efforts"]],
+                         [("phase-2-payments", "active", [[1, 3]])])
+        self.assertEqual(prop["history"]["units"], [])
+
+    def test_a_finished_unit_matching_the_title_is_moved_out_of_history(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Phase 2 \u2014 Payments\n- [x] a\n- [x] b\n\n## Outcome\nz\n"))
+        self.put("EXECUTION.md", b"# EXECUTION \xe2\x80\x94 Payments (2026-11-10)\n\nbody\n")
+        prop = self.propose()
+        by = {e["slug"]: e for e in prop["efforts"]}
+        e = by["phase-2-payments"]
+        self.assertEqual((e["status"], e["status_basis"], e["execution"], e["plan"]),
+                         ("active", "the active task in EXECUTION.md", [[1, 3]], [[6, 9]]))
+        self.assertEqual(prop["history"]["units"], [])
+        hist = {n for a, b in prop["history"]["plan"] for n in range(a, b + 1)}
+        self.assertFalse(hist & set(range(6, 10)))
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_parked_match_becomes_active(self):
+        self.put("PLAN.md", _plan("## Payments \u2014 not started\n- [ ] a\n"))
+        self.put("EXECUTION.md", b"# EXECUTION \xe2\x80\x94 Payments (2026-11-10)\n\nbody\n")
+        e = self.propose()["efforts"][0]
+        self.assertEqual((e["status"], e["status_basis"], e["execution"]),
+                         ("active", "the active task in EXECUTION.md", [[1, 3]]))
+
+    def test_long_titles_that_share_a_cut_slug_do_not_match(self):
+        self.put("PLAN.md", _plan("## Build the reporting dashboard for finance ops\n- [ ] a\n"))
+        self.put("EXECUTION.md", b"# EXECUTION - Build the reporting dashboard for finance team (2026-11-10)\nx\n")
+        prop = self.propose()
+        self.assertEqual(len(prop["efforts"]), 2)
+        self.assertEqual(prop["efforts"][0]["execution"], [])
+        self.assertEqual(prop["efforts"][1]["execution"], [[1, 2]])
+
+    def test_titles_that_normalize_to_nothing_do_not_match(self):
+        self.put("PLAN.md", _plan("## \u65e5\u672c\u8a9e\n- [ ] a\n"))
+        self.put("EXECUTION.md", "# EXECUTION \u2014 \u4e2d\u6587 (2026-11-10)\nx\n".encode("utf-8"))
+        prop = self.propose()
+        self.assertEqual(len(prop["efforts"]), 2)
+        self.assertEqual(prop["efforts"][0]["execution"], [])
+        self.assertEqual(self.apply(prop).returncode, 0)
+
+    def test_execution_titled_history_gets_its_own_slug_and_applies(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n"))
+        self.put("EXECUTION.md", b"# EXECUTION \xe2\x80\x94 History (2026-11-10)\n\nbody\n")
+        prop = self.propose()
+        slugs = [e["slug"] for e in prop["efforts"]] + [prop["history"]["slug"]]
+        self.assertEqual(len(slugs), len(set(slugs)), slugs)
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_execution_titled_like_a_suffixed_history_slug(self):
+        paths.effort_dir(self.proj, "history").mkdir(parents=True)
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n"))
+        self.put("EXECUTION.md", b"# EXECUTION \xe2\x80\x94 History 2 (2026-11-10)\n\nbody\n")
+        prop = self.propose()
+        slugs = [e["slug"] for e in prop["efforts"]] + [prop["history"]["slug"]]
+        self.assertEqual(prop["history"]["slug"], "history-2")
+        self.assertEqual(len(slugs), len(set(slugs)), slugs)
+
+
+class SlugCutFixTests(unittest.TestCase):
+    def test_a_cut_never_shrinks_the_slug_to_its_first_word(self):
+        self.assertEqual(effort_migrate._slugify("x " + "y" * 50), "x-" + "y" * 38)
+        self.assertEqual(effort_migrate._cut("ab-" + "c" * 60), "ab-" + "c" * 37)
+        self.assertEqual(effort_migrate._cut("word-" * 12), "word-word-word-word-word-word-word-word")
+
+
+class RetiredFolderTests(MigrateBase):
+    def message_for(self, closed_names):
+        closed = paths.closed_dir(self.proj)
+        for name, with_json in closed_names:
+            (closed / name).mkdir(parents=True)
+            (closed / name / "PLAN.md").write_bytes(b"# old\n")
+            if with_json:
+                (closed / name / "effort.json").write_text("{}", encoding="utf-8")
+        (self.cur / "PLAN.md").unlink()
+        r = self.cli_migrate()
+        self.assertEqual(r.returncode, 1)
+        return r.stderr
+
+    def test_the_2_9_0_layout_names_the_folder_without_effort_json(self):
+        sid = "2026-11-15-0900-pre-split"
+        err = self.message_for([(sid, False), (f"{sid}-2", True)])
+        self.assertIn(f"_closed/{sid})", err)
+
+    def test_a_later_closed_effort_folder_is_skipped(self):
+        sid = "2026-11-15-0900-pre-split"
+        err = self.message_for([(sid, False), (f"{sid}-current", False), ("zz-later-effort", True)])
+        self.assertIn(f"_closed/{sid}-current)", err)
 
 
 if __name__ == "__main__":

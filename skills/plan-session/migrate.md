@@ -19,14 +19,31 @@ closed effort for the finished units: `slug`, `title`, `plan`, `execution`),
 `fact_candidates` (`line`, `text`) and `notes`.
 
 Each effort also has a `status` and a `status_basis`: the words that gave it
-that status. A unit whose heading or `Status:` line says done, complete,
-shipped, merged, released or cancelled goes to history; one that says "not
-started" is `parked`; every other unit is `active` with the basis "no status
-found; confirm with the user" (the tool does not guess). `history.units`
-lists each finished unit (`name`, `plan` range, `basis`). `EXECUTION.md` is
-the one active task: it is assigned to the effort of that name, or to a new
-effort with an empty `plan` (unless its title says done, then it stays in
-history). `apply` ignores `status_basis` and `units`.
+that status. The rules, in order:
+
+- A done mark in the heading (a check mark, `[x]`, "(done)", "(cancelled)")
+  finishes the unit.
+- A done word (done, complete, shipped, merged, released, cancelled) after a
+  separator at the end of the heading ("## Payments: done, see PR 12"), or in a
+  `Status:` line before the unit's first sub-heading, finishes it. A whole
+  heading that is one such word ("## Done") counts too. A qualifier before
+  the word ("not", "partially", "not fully", "80%") gives no signal, and
+  neither does a word inside a longer phrase ("Complete the label printer").
+- "not started" in the same places parks the unit (`parked`).
+- Otherwise a unit finishes when all its checkboxes are checked, or when
+  `## Progress` lists its phase as done. An explicit `Status:` line that does
+  not say done overrides both.
+- Any other unit is `active` with the basis "no status found; confirm with the
+  user": unclear text stays active.
+
+`history.units` lists each finished unit (`name`, `plan` range, `basis`).
+`EXECUTION.md` is the one active task. It is matched to an effort by its
+title (the title equals the effort's title or name after normalizing case and
+punctuation); a matching finished or parked unit becomes `active` and leaves
+history. With no match it gets a new effort with an empty `plan`. A title that
+says done, or a template placeholder such as `<active task>`, sends it to
+history; if it is live, assign it to an effort by hand. `apply` ignores
+`status_basis` and `units`.
 
 If `current/` was already split and has not changed since, this step and
 step 3 refuse and name the snapshot. Tell the user. Retire `current/`

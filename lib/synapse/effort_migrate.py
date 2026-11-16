@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -56,18 +57,22 @@ HEAD = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
 BULLET = re.compile(r"^[-*+][ \t]+(?:\[[ xX]\][ \t]+)?\*\*(.+?)\*\*")
 CHECK = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\]")
 LISTITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*\S)")
-DONE = re.compile(r"✅|\[[xX]\]|(?i:\(done\)|\bcomplete[d]?\b|\bshipped\b|\bcancell?ed\b)|\bDONE\b")
+DONE_MARK = re.compile(r"✅|\[[xX]\]|\((?:done|cancell?ed)\)", re.I)
 _DONE_WORDS = r"done|complete|completed|finished|shipped|merged|released|cancelled|canceled"
-_NEG = r"(?:not|never)[ \t]+(?:yet[ \t]+)?"
+# a qualifier right before the word ("not", "partially", "not fully", "80%") means not done
+_NEG = (r"(?:(?:not|never|isn['’]t|wasn['’]t|partially|partly|almost|nearly|mostly|\d+%)[ \t]+)+"
+        r"(?:(?:yet|fully|quite|entirely)[ \t]+)*")
 # after the status word: nothing, a date, "on/in/as of <one token>", or a (note)
-_TAIL = r"(?:[ \t]+(?:on|in|as[ \t]+of)[ \t]+[\w./-]+|[ \t]+\d[\d./-]*|[ \t]*\([^)]*\))?[ \t.!)\]]*$"
+_TAIL = r"(?:[ \t]+(?:on|in|as[ \t]+of)[ \t]+[\w./#-]+|[ \t]+\d[\d./-]*|[ \t]*\([^)]*\))?[ \t.!)\]]*$"
+# or a separator that starts a note: "done, see PR 4", "complete — merged in #12"
+_TAIL2 = rf"(?:{_TAIL}|[ \t]*[,;—–(\[].*$|[ \t]+-[ \t].*$)"
 _SEP = r"(?:[—–:(\[.,]|(?<=\s)-)[ \t]*"
-SIG_DONE = re.compile(rf"{_SEP}(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL}", re.I)
-SIG_NOT_STARTED = re.compile(rf"{_SEP}not[ \t]+(?:yet[ \t]+)?started\b{_TAIL}", re.I)
+_NS = r"not[ \t]+(?:yet[ \t]+)?started\b(?:[ \t]+yet\b)?"
+SIG_DONE = re.compile(rf"{_SEP}(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL2}", re.I)
+SIG_NOT_STARTED = re.compile(rf"{_SEP}{_NS}{_TAIL}", re.I)
 STATUS_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*status[*_]*[ \t]*[:—–-]+[ \t]*[*_]*[ \t]*(.+?)[ \t*_]*$", re.I)
-VALUE_DONE = re.compile(rf"^(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL}", re.I)
-VALUE_NOT_STARTED = re.compile(rf"^not[ \t]+(?:yet[ \t]+)?started\b{_TAIL}", re.I)
-NEG_BEFORE = re.compile(r"\b(?:not|never)[ \t]+(?:yet[ \t]+)?$", re.I)
+VALUE_DONE = re.compile(rf"^(?P<neg>{_NEG})?(?P<w>{_DONE_WORDS})\b{_TAIL2}", re.I)
+VALUE_NOT_STARTED = re.compile(rf"^{_NS}{_TAIL}", re.I)
 PHASE = re.compile(r"\bPhase[ \t]+([A-Za-z0-9]+)", re.I)
 TITLE = re.compile(r"^(Phase[ \t]+[A-Za-z0-9]+)[ \t]*[—–:.\-]+[ \t]*(.+)$", re.I)
 
@@ -79,7 +84,10 @@ def _sha(data: bytes) -> str:
 
 
 def _text(raw: bytes) -> list[str]:
-    return [l.decode("utf-8", errors="replace").rstrip("\r\n") for l in raw.splitlines(keepends=True)]
+    out = [l.decode("utf-8", errors="replace").rstrip("\r\n") for l in raw.splitlines(keepends=True)]
+    if out:
+        out[0] = out[0].lstrip("\ufeff")   # a BOM must not hide the first heading
+    return out
 
 
 def _clean(text: str) -> str:
@@ -97,7 +105,7 @@ def _cut(slug: str, n: int = 40) -> str:
         return slug
     if slug[n] != "-":
         i = slug.rfind("-", 0, n)
-        if i > 0:
+        if i >= n // 2:   # a cut back to a first short word would lose most of the name
             return slug[:i].strip("-")
     return slug[:n].strip("-")
 
@@ -116,7 +124,8 @@ def status_signal(text: str, value: bool = False) -> str | None:
     """"done", "not started" or None for a line of text. A status word counts only after a
     separator near the end of the line (— – : ( [ or a spaced dash), or, with value=True,
     at the start (the value of a Status line). A negated word ("not complete") is no signal."""
-    text = " ".join(text.split())
+    text = " ".join("".join(c for c in text if unicodedata.category(c)[0] != "S"
+                            and unicodedata.category(c) != "Cf" and c != "\ufe0f").split())
     if value:
         if VALUE_NOT_STARTED.match(text):
             return "not started"
@@ -138,12 +147,9 @@ def _strip_status(name: str) -> str:
 
 
 def _done_label(label: str) -> bool:
-    """The label carries a done mark; a word with "not" before it does not count."""
-    for m in DONE.finditer(label):
-        if m.group(0) not in ("✅", "[x]", "[X]") and NEG_BEFORE.search(label[:m.start()]):
-            continue
-        return True
-    return False
+    """The label carries a done mark (a check mark, [x], "(done)", "(cancelled)"); status
+    words are decided only by status_signal."""
+    return bool(DONE_MARK.search(label))
 
 
 def _unique(base: str, taken) -> str:
@@ -226,15 +232,19 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
         label, first = s["label"], s["first"]
         body = [lines[j] for j in range(s["at"], end) if not code[j]]
         boxes = [CHECK.match(l).group(1) for l in body if CHECK.match(l)]
-        sig, sig_basis = None, ""
+        sig, sig_basis, has_status = None, "", False
         for l in body[1:]:
+            if HEAD.match(l):   # a Status line below a sub-heading belongs to that step
+                break
             m = STATUS_LINE.match(l)
             if m:
+                has_status = True
                 sig = status_signal(m.group(1), value=True)
                 sig_basis = "its Status line says " + (sig or "")
                 break
         if sig is None:
-            sig = status_signal(_plain(first))
+            plain = _plain(first)
+            sig = status_signal(plain) or status_signal(plain, value=True)
             sig_basis = "its heading says " + (sig or "")
         marked = _done_label(label) or bool(re.search(r"✅|\[[xX]\]", first))
         boxed = bool(boxes) and all(b in "xX" for b in boxes)
@@ -243,15 +253,19 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
             finished, basis = True, "its heading carries a done mark"
         elif sig == "done":
             finished, basis = True, sig_basis
+        elif has_status and sig != "done":
+            pass   # an explicit Status line wins over the checkbox and Progress rules
         elif sig != "not started" and boxed:
             finished, basis = True, "every checkbox in it is checked"
         ph = PHASE.search(label)
-        if ph and not finished and sig != "not started":
+        if ph and not finished and sig != "not started" and not has_status:
             ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9])", re.I)
             if any(ref.search(l) for l in progress):
                 finished, basis = True, "Progress lists it as done"
         if not finished:
-            basis = sig_basis if sig == "not started" else "no status found; confirm with the user"
+            basis = (sig_basis if sig == "not started"
+                     else "its Status line does not say done; confirm with the user" if has_status
+                     else "no status found; confirm with the user")
         units.append({"start": s["at"], "end": end, "name": _strip_status(_clean(label)) or _clean(label), "finished": finished,
                       "parked": sig == "not started" and not finished, "basis": basis})
     return units, facts
@@ -284,9 +298,11 @@ def _refuse_if_split(root, again: bool) -> None:
 
 
 def _retired_folder(root) -> str | None:
-    """The newest efforts/_closed/ folder holding a retired PLAN.md, else None."""
+    """The newest efforts/_closed/ folder holding a retired PLAN.md (an effort folder, which has
+    an effort.json, is not one), else None."""
     try:
-        found = sorted(f for f in paths.closed_dir(root).iterdir() if (f / "PLAN.md").is_file())
+        found = sorted(f for f in paths.closed_dir(root).iterdir()
+                       if (f / "PLAN.md").is_file() and not (f / "effort.json").exists())
     except OSError:
         return None
     return effort._rel(found[-1]) if found else None
@@ -302,7 +318,7 @@ def _exec_title(raw: bytes | None) -> tuple[str | None, bool]:
         done = status_signal(text) == "done"
         title = re.sub(r"^EXECUTION\b[ \t]*[—–:\-]*[ \t]*", "", text, flags=re.I)
         title = re.sub(r"[ \t]*\((?:\d{4}-\d{2}-\d{2}|<[^>]*>)\)$", "", title).strip(" .:—–-")
-        return (None if not title or re.search(r"<[^>]*>", title) else title), done
+        return (title or None), done
     return None, False
 
 
@@ -328,32 +344,47 @@ def propose(root, again: bool = False) -> dict:
 
     used, efforts, taken, finished = set(), [], set(), []
     free = lambda s: s in used or paths.effort_dir(root, s).exists()  # noqa: E731
-    for u in units:
-        if u["finished"]:
-            finished.append({"name": u["name"], "plan": [u["start"] + 1, u["end"]], "basis": u["basis"]})
-            continue
+
+    def make(u, status, basis):
         slug = _unique(_slugify(u["name"]), free)
         used.add(slug)
         t = TITLE.match(u["name"])
         title = (t.group(2) if t else u["name"]).strip(" .:-—–") or slug
-        efforts.append({"slug": slug, "title": title, "status": "parked" if u["parked"] else "active",
-                        "status_basis": u["basis"], "waiting_on": "",
-                        "plan": [[u["start"] + 1, u["end"]]], "execution": []})
         taken.update(range(u["start"] + 1, u["end"] + 1))
+        return {"slug": slug, "title": title, "status": status, "status_basis": basis, "waiting_on": "",
+                "plan": [[u["start"] + 1, u["end"]]], "execution": [], "_names": {_norm(title), _norm(u["name"])} - {""}}
+
+    for u in units:
+        if u["finished"]:
+            finished.append(u)
+            continue
+        efforts.append(make(u, "parked" if u["parked"] else "active", u["basis"]))
     hist = _unique("history", free)
+    used.add(hist)   # the active task's effort must not take the history slug
     exec_where = ""
     exec_to_history = bool(exec_n)
+    placeholder = False
     if exec_raw is not None and exec_raw.strip():
         title, done = _exec_title(exec_raw)
         if done:
             exec_where = "its title says it is done"
+        elif title and re.search(r"<[^>]*>", title):
+            exec_where, placeholder = "its title is a template placeholder", True
         else:
             exec_to_history = False
             title = title or "Active task from EXECUTION.md"
-            match = next((e for e in efforts if e["slug"] in (_norm(title), _slugify(title))
-                          or _norm(e["title"]) == _norm(title)), None)
+            nt = _norm(title)
+            match = next((e for e in efforts if nt and nt in e["_names"]), None)
+            if match is None:
+                fin = next((u for u in finished if nt and nt in {_norm(u["name"]), _norm(
+                    (TITLE.match(u["name"]).group(2) if TITLE.match(u["name"]) else u["name"]).strip(" .:-—–"))}), None)
+                if fin:   # the active task is a unit that looked finished: it is not
+                    finished.remove(fin)
+                    match = make(fin, "active", "the active task in EXECUTION.md")
+                    efforts.append(match)
             if match:
                 match["execution"] = [[1, exec_n]]
+                match["status"], match["status_basis"] = "active", "the active task in EXECUTION.md"
                 exec_where = f"the effort {match['slug']}"
             else:
                 slug = _unique(_slugify(title), free)
@@ -362,6 +393,9 @@ def propose(root, again: bool = False) -> dict:
                                 "status_basis": "the active task in EXECUTION.md", "waiting_on": "",
                                 "plan": [], "execution": [[1, exec_n]]})
                 exec_where = f"a new effort, {slug}, with an empty plan"
+    for e in efforts:
+        e.pop("_names", None)
+    finished = [{"name": u["name"], "plan": [u["start"] + 1, u["end"]], "basis": u["basis"]} for u in finished]
     history = {"slug": hist, "title": HISTORY_TITLE,
                "plan": _ranges(set(range(1, len(plan_lines) + 1)) - taken),
                "execution": [[1, exec_n]] if exec_to_history else [], "units": finished}
@@ -375,7 +409,11 @@ def propose(root, again: bool = False) -> dict:
     if not efforts:
         notes.append("No open unit was found; edit the proposal to name the efforts, or start one with "
                      "`synapse effort start`.")
-    if exec_where.startswith("its title"):
+    if placeholder:
+        notes.append("EXECUTION.md is listed under history because its title is a template placeholder. If it "
+                     "is live, assign it: move its line range into the `execution` list of the effort it "
+                     "belongs to.")
+    elif exec_where.startswith("its title"):
         notes.append("EXECUTION.md is listed under history because its title says it is done. If it is "
                      "the active task, move its line range into that effort's `execution` list.")
     elif exec_where:

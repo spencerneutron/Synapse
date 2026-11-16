@@ -10,13 +10,17 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
 ### Fixed
 
 - **Status in the proposal.** A unit whose heading, bullet or `Status:` line
-  says done, complete, shipped, merged, released or cancelled goes to history;
-  one that says "not started" is proposed `parked`. Negated words ("not
-  complete") give no signal. Each effort carries a `status_basis`, and
+  says done, complete, shipped, merged, released or cancelled (after a
+  separator, or in a `Status:` line above the first sub-heading) goes to
+  history; one that says "not started" is proposed `parked`. Qualified words
+  ("not complete", "partially done", "80% complete") and words inside a longer
+  phrase ("Complete the label printer") give no signal. Each effort carries a `status_basis`, and
   `history.units` lists the finished units with theirs, so the user confirms
   every status. Unclear text stays `active` with "no status found".
 - **The active task.** `EXECUTION.md` is proposed for the effort of its title,
-  or for a new effort with an empty `plan`, instead of going to history.
+  or for a new effort with an empty `plan`, instead of going to history. A
+  finished or parked unit of that title becomes `active`; a placeholder title
+  goes to history with a note.
 - **Slugs** are cut at a word boundary, not mid-word at 40 characters.
 - **Second run after retiring.** `synapse effort migrate` now says the
   project already uses effort folders, not "no PLAN.md to split". The docs
