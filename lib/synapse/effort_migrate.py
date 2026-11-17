@@ -25,9 +25,11 @@ standard sections, text before the first heading) go to history and are listed u
 `history.sections`, one entry per section (from a heading, or the start of the file, up to
 the next heading or effort range; headings count as content) with an `open_work` flag, and
 a note names every section (15 at most). So an unedited --apply hides nothing: a unit
-reaches history only when the user deletes its effort from the proposal. `suggest`,
-`status_basis` and `history.sections` are advisory: apply ignores them. A proposal without
-`history.sections` (made by 2.9.0, which could send open work to history) is refused.
+reaches history only when the user deletes its effort from the proposal. `suggest` and
+`status_basis` are advisory: apply ignores them. `history.sections` is not: it must cover every
+non-blank line that goes to history, and every line of an entry must go to history, or apply
+refuses (see below). A proposal without `history.sections` (made by 2.9.0, which could send
+open work to history) is refused.
 Apply refuses an edit that would send a non-blank line to history unreported: every such
 line must lie in a `history.sections` entry (`file` PLAN.md by default, or EXECUTION.md), so
 deleting an effort means adding one entry per range it had. A range key that is present
@@ -126,6 +128,12 @@ CONFIRM = "; confirm with the user"
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _blank(line: str) -> bool:
+    """True when the line is empty once only space, tab, CR and LF are removed. str.strip()
+    also drops NBSP, U+3000 and other Unicode spaces, so such a line would reach history unlisted."""
+    return not line.strip(" \t\r\n")
 
 
 def _text(raw: bytes) -> list[str]:
@@ -468,7 +476,7 @@ def propose(root, again: bool = False) -> dict:
     hist = _unique("history", free)
     used.add(hist)   # the active task's effort must not take the history slug
     exec_lines = _text(exec_raw) if exec_raw is not None else []
-    exec_live = any(l.strip() for l in exec_lines)
+    exec_live = any(not _blank(l) for l in exec_lines)
     exec_where, placeholder, exec_done = "", False, False
     if exec_live:
         title, done = _exec_title(exec_raw)
@@ -564,7 +572,7 @@ def _history_sections(lines: list[str], ranges: list[list[int]]) -> list[dict]:
         for k, start in enumerate(cuts):
             end = cuts[k + 1] if k + 1 < len(cuts) else b
             idx = range(start, end)
-            if not any(lines[i].strip() for i in idx):
+            if all(_blank(lines[i]) for i in idx):
                 continue
             low = _clean(top(start)).lower()
             container = _is_section(low, ("backlog",) + CONTAINERS)
@@ -640,7 +648,7 @@ def _uncovered(raws, rest, secs) -> list[str]:
         lines = _text(raws[name]) if raws[name] is not None else []
         for ent in _history_sections(lines, [list(r) for r in rest[name]]):
             a, b = ent["lines"]
-            bad = [n for n in range(a, b + 1) if lines[n - 1].strip() and n not in covered]
+            bad = [n for n in range(a, b + 1) if not _blank(lines[n - 1]) and n not in covered]
             if not bad:
                 continue
             for x, y in _ranges(bad):
@@ -654,7 +662,7 @@ def _uncovered(raws, rest, secs) -> list[str]:
 
 def validate(root, prop) -> dict:
     """The proposal checked against the files now on disk; the normalized plan, or EffortError."""
-    if not isinstance(prop, dict) or prop.get("version") != VERSION:
+    if not isinstance(prop, dict) or type(prop.get("version")) is not int or prop["version"] != VERSION:
         raise EffortError(f"not a version {VERSION} proposal")
     cur = paths.work_dir(root)
     src = prop.get("source")
@@ -730,6 +738,15 @@ def validate(root, prop) -> dict:
     for key, name, used in (("plan", "PLAN.md", plan_used), ("execution", "EXECUTION.md", exec_used)):
         rest = _ranges(set(range(1, totals[name] + 1)) - used)
         out[-1][key] = sorted(out[-1][key] + [tuple(r) for r in rest])
+    inside = {n: {i for a, b in out[-1][k] for i in range(a, b + 1)}
+              for n, k in (("PLAN.md", "plan"), ("EXECUTION.md", "execution"))}
+    for f, a, b in secs:
+        stray = [i for i in range(a, b + 1) if i not in inside[f]]
+        if stray:
+            x = ", ".join(f"{p}-{q}" if p != q else str(p) for p, q in _ranges(stray))
+            raise EffortError(f'history.sections entry {{"file": "{f}", "lines": [{a}, {b}]}} covers {f} lines {x}, '
+                              "which do not go to history (an effort keeps them); narrow the entry to the history "
+                              "lines or remove it")
     gone = _uncovered(raws, {"PLAN.md": out[-1]["plan"], "EXECUTION.md": out[-1]["execution"]}, secs)
     if gone:
         raise EffortError("; ".join(gone))

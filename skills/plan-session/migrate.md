@@ -60,7 +60,8 @@ next heading or effort; headings count as text): `lines` (`[first, last]`),
 `section` (its heading, or "(before the first heading)") and `open_work`
 (an open box or word, or anything under a Backlog or container heading). A
 note names every section (15 at most, open ones first). `apply` ignores
-`suggest`, `status_basis` and `sections`, so an unedited proposal hides
+`suggest` and `status_basis`, but `history.sections` must cover every text
+line that goes to history (step 3), so an unedited proposal hides
 nothing: a unit reaches history only when its effort is deleted from
 `efforts`. The proposal refuses a `PLAN.md` or `EXECUTION.md` that is not
 UTF-8 (UTF-16 from PowerShell 5 `>`) or cannot be read, and `apply` refuses a
@@ -115,7 +116,8 @@ mistyped range list, an unknown key, a missing hash, a title that is not
 text), or a non-blank line would go to history without a `history.sections`
 entry. That last error names each range with its file and heading and gives
 the entry to add if the user confirmed it, else the lines belong to an
-effort. Then fix the JSON, or re-run step 1 and
+effort. It also refuses a `history.sections` entry that covers a line an
+effort keeps: narrow it to the history lines or remove it. Then fix the JSON, or re-run step 1 and
 start over. Before it writes anything, it snapshots `current/` into the
 archive as `<date>-pre-split`. When it succeeds it leaves `current/` as it
 was and records the split in `efforts/.split.json`; step 5 removes that

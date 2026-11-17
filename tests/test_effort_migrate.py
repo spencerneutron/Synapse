@@ -220,8 +220,8 @@ class ApplyTests(MigrateBase):
         prop["efforts"][0]["plan"] = []          # an edited proposal drops the range
         prop["history"]["sections"] += [{"file": "PLAN.md", "lines": list(r), "section": "x", "open_work": True}
                                         for r in dropped]
-        prop["history"]["sections"].append({"file": "EXECUTION.md", "lines": [1, len(EXEC.splitlines())],
-                                            "section": "x", "open_work": True})
+        prop["history"]["sections"] += [{"file": "EXECUTION.md", "lines": lr, "section": "x", "open_work": True}
+                                        for lr in ([1, resume[0] - 1], [resume[1] + 1, len(EXEC.splitlines())])]
         r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
         execm = (paths.effort_dir(self.proj, "phase-ad-billing-export") / "EXECUTION.md").read_bytes()
@@ -1828,6 +1828,48 @@ class WindowsReportFixTests(MigrateBase):
         del prop["source"]["NOTES.md"]
         self.put("NOTES.md", b"changed\n")
         self.assertEqual(self.apply(prop).returncode, 0)
+
+    def test_a_section_entry_covering_a_line_an_effort_keeps_is_refused(self):
+        prop = self.propose()
+        n = len(self.cur.joinpath("PLAN.md").read_bytes().splitlines())
+        prop["history"]["sections"].append({"file": "PLAN.md", "lines": [1, n], "section": "all", "open_work": True})
+        r = self.refused(prop, "history.sections", f'"lines": [1, {n}]', "narrow", "remove")
+        self.assertIn("PLAN.md lines", r.stderr)
+
+    def test_one_section_entry_may_cover_several_adjacent_history_sections(self):
+        prop = self.propose()
+        old = self.old(prop)
+        a, b = old["plan"][0]
+        prop["efforts"].remove(old)
+        prop["history"]["sections"] = [s for s in prop["history"]["sections"] if not (a <= s["lines"][0] <= b)]
+        prop["history"]["sections"].append({"file": "PLAN.md", "lines": [a, b], "section": "x", "open_work": False})
+        self.assertEqual(self.apply(prop).returncode, 0)
+
+    def test_a_version_that_is_not_the_integer_is_refused(self):
+        for bad in (True, 1.0):
+            prop = self.propose()
+            prop["version"] = bad
+            self.refused(prop, "version")
+
+    def test_unicode_space_lines_are_not_blank_for_history_listing(self):
+        for line in ("\xa0", "\u3000", "\u2028", "\x1c", "\x0b"):
+            ents = effort_migrate._history_sections([line, " \t"], [[1, 2]])
+            self.assertEqual([e["lines"] for e in ents], [[1, 2]], repr(line))
+        self.assertEqual(effort_migrate._history_sections([" ", "\t", ""], [[1, 3]]), [])
+
+    def test_apply_refuses_unlisted_unicode_space_lines_in_history(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n\xa0\n\u3000\n## Export\n- [ ] z\n"))
+        prop = self.propose()
+        search = next(e for e in prop["efforts"] if e["slug"] == "search")
+        a, b = search["plan"][0]
+        search["plan"] = [[a, a + 1]]
+        self.refused(prop, f"PLAN.md lines {a + 2}-{a + 3}", "history.sections")
+
+    def test_a_unicode_space_execution_file_is_live(self):
+        self.put("EXECUTION.md", "\xa0\n".encode())
+        prop = self.propose()
+        self.assertEqual(prop["history"]["execution"], [])
+        self.assertTrue(any(e["execution"] for e in prop["efforts"]))
 
 
 if __name__ == "__main__":

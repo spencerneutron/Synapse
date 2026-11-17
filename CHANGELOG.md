@@ -43,7 +43,9 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
   (a misspelled `Plan` no longer means "no ranges"), and a changed
   `current/NOTES.md` is refused like `PLAN.md`. An inline
   ```` ```npm test``` ```` line no longer opens a code fence that hid every
-  later heading. 11 tests added, 4 changed.
+  later heading. A `history.sections` entry that covers a line an effort
+  keeps, a `version` of `true` or `1.0`, and lines of only NBSP or U+3000
+  (listed as text, not blank) are handled alike. 17 tests added, 5 changed.
 - **Slugs** are cut at a word boundary, not mid-word at 40 characters.
 - **Second run after retiring.** `synapse effort migrate` now says the
   project already uses effort folders, not "no PLAN.md to split". The docs
