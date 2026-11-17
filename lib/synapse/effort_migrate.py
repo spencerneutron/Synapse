@@ -22,9 +22,14 @@ checked, or a weaker hint) and no open work anywhere in the unit; open work alwa
 "parked" means "not started". EXECUTION.md with any text always goes to an effort (the one of
 its title, else a new one); a blank one goes to history. Lines outside every effort (the
 standard sections, text before the first heading) go to history and are listed under
-`history.sections` with an `open_work` flag, so an unedited --apply hides nothing: a unit
+`history.sections`, one entry per section (from a heading, or the start of the file, up to
+the next heading or effort range; headings count as content) with an `open_work` flag, and
+a note names every section (15 at most). So an unedited --apply hides nothing: a unit
 reaches history only when the user deletes its effort from the proposal. `suggest`,
-`status_basis` and `history.sections` are advisory: apply ignores them.
+`status_basis` and `history.sections` are advisory: apply ignores them. A proposal without
+`history.sections` (made by 2.9.0, which could send open work to history) is refused. A
+PLAN.md or EXECUTION.md that is not UTF-8 (UTF-16 from PowerShell 5) or cannot be read is
+refused, not read as garbage or dropped.
 
 The proposal lists line ranges of PLAN.md and EXECUTION.md per effort; every line
 lands in exactly one effort or in the closed `history` effort. Apply copies the
@@ -97,7 +102,9 @@ VALUE_DONE = re.compile(rf"^(?:{_DONE_WORDS}){_DT}\.?$", re.I)
 OPEN_BOX = re.compile(r"\[[^\]xX✓✔]{0,3}\]|[☐□⬜]|<input\b(?![^>]*\bchecked\b)[^>]*\btype\s*=\s*[\"']?checkbox", re.I)
 OPEN_WORDS = re.compile(
     r"\b(?:TODO|FIXME|remaining|pending|not[ \t]+done|not[ \t]+yet|not[ \t]+started|in[ \t]+progress|WIP|blocked|"
-    r"next|left|outstanding|still[ \t]+to|TBD|later|deferred|on[ \t]+hold|follow-?ups?|re-?opened)\b", re.I)
+    r"next|left|outstanding|still[ \t]+to|TBD|later|deferred|on[ \t]+hold|follow-?ups?|re-?opened|"
+    r"to[ \t-]do|unfinished|not[ \t]+finished|incomplete|need[ \t]+to|needs|awaiting|waiting[ \t]+on|"
+    r"planned|upcoming|open[ \t]+question)\b|\u23f3|\U0001F6A7", re.I)
 # weak hint: a done word that is not negated or qualified
 DONE_WORD = re.compile(rf"\b(?:{_DONE_WORDS})\b", re.I)
 QUALIFIED = re.compile(r"\b(?:not|never|isn['’]t|wasn['’]t|partial|partially|partly|almost|nearly|mostly|except|but|then|criteria|reverted|rollback|rolled[ \t]+back|definition[ \t]+of)\b|\d+(?:%|[ \t]*/[ \t]*\d+)", re.I)
@@ -414,7 +421,7 @@ def _exec_title(raw: bytes | None) -> tuple[str | None, bool]:
 def propose(root, again: bool = False) -> dict:
     _refuse_if_split(root, again)
     cur = paths.work_dir(root)
-    plan_raw = _read(cur / "PLAN.md")
+    plan_raw = _read(cur / "PLAN.md", strict=True)
     if plan_raw is None:
         if paths.efforts_dir(root).is_dir():
             kept = _retired_folder(root)
@@ -422,7 +429,7 @@ def propose(root, again: bool = False) -> dict:
                               "Run `synapse effort list` to see them"
                               + (f" (the old planning files are in {kept})." if kept else "."))
         raise EffortError("no .claude-work/current/PLAN.md to split")
-    exec_raw = _read(cur / "EXECUTION.md")
+    exec_raw = _read(cur / "EXECUTION.md", strict=True)
     plan_lines = plan_raw.splitlines(keepends=True)
     units, facts = parse_plan(_text(plan_raw))
     source = {"PLAN.md": {"sha256": _sha(plan_raw), "lines": len(plan_lines)}}
@@ -499,11 +506,12 @@ def propose(root, again: bool = False) -> dict:
                      "`synapse effort start`.")
     secs = history["sections"]
     if secs:
-        opened = [x for x in secs if x["open_work"]]
-        notes.append(f"{len(secs)} line range(s) outside every effort go to history; {len(opened)} of them hold "
-                     "open work" + (": " + ", ".join(f"{x['section']} {x['lines'][0]}-{x['lines'][1]}"
-                                                    for x in opened) if opened else "")
-                     + ". Give a range to an effort by editing the proposal if it is live work.")
+        ordered = [x for x in secs if x["open_work"]] + [x for x in secs if not x["open_work"]]
+        names = ", ".join(f"{x['section']} {x['lines'][0]}-{x['lines'][1]}" + (" (open work)" if x["open_work"] else "")
+                          for x in ordered[:15])
+        more = f", and {len(ordered) - 15} more" if len(ordered) > 15 else ""
+        notes.append(f"{len(secs)} section(s) outside every effort go to history, {sum(x['open_work'] for x in secs)} "
+                     f"with open work: {names}{more}. Give a range to an effort by editing the proposal if it is live work.")
     if placeholder:
         notes.append(f"The title of EXECUTION.md is a template placeholder; it went to {exec_where}. If it belongs "
                      "to another effort, move its line range into that effort's `execution` list.")
@@ -516,37 +524,57 @@ def propose(root, again: bool = False) -> dict:
                      "the `execution` lists.")
     elif exec_n:
         notes.append("EXECUTION.md has no text: all of it is listed under history (nothing to hide).")
+    if (cur / "NOTES.md").is_file():
+        notes.append("current/NOTES.md is copied whole into the history effort.")
     return {"version": VERSION, "source": source, "efforts": efforts, "history": history,
             "fact_candidates": facts, "notes": notes}
 
 
 def _history_sections(lines: list[str], ranges: list[list[int]]) -> list[dict]:
-    """One entry per history range that holds a line with content (not blank, not just a
-    heading): its line range, the nearest heading above its first open-work line (else above
-    its first content line), and whether it holds open work."""
+    """One entry per section of the history ranges that holds any non-blank line (headings
+    count): a section runs from a heading, or the start of a range, to the next heading or the
+    end of the range. `section` is its heading text (the nearest heading above when it starts
+    mid-section, else "(before the first heading)"). `open_work` is true when it holds an open
+    box or word, or lies under a Backlog or container heading."""
     code = _code_mask(lines)
-    heads = [(i, _plain(l)) for i, l in enumerate(lines) if not code[i] and HEAD.match(l)]
+    heads = [(i, len(HEAD.match(l).group(1)), _plain(l)) for i, l in enumerate(lines) if not code[i] and HEAD.match(l)]
 
-    def section(i):
-        name = next((t for j, t in reversed(heads) if j <= i), "")
-        return name or "(before the first heading)"
+    def above(i):
+        return next(((lv, t) for j, lv, t in reversed(heads) if j <= i), (0, ""))
+
+    def top(i):   # the nearest heading of level 1-2 at or above line i
+        return next((t for j, lv, t in reversed(heads) if j <= i and lv <= 2), "")
 
     out = []
     for a, b in ranges:
-        idx = range(a - 1, b)
-        content = [i for i in idx if lines[i].strip() and (code[i] or not HEAD.match(lines[i]))]
-        if not content:
-            continue
-        opened = [i for i in idx if _open_work([lines[i]])]
-        out.append({"lines": [a, b], "section": section((opened or content)[0]), "open_work": bool(opened)})
+        cuts = [a - 1] + [j for j, _, _ in heads if a - 1 < j <= b - 1]
+        for k, start in enumerate(cuts):
+            end = cuts[k + 1] if k + 1 < len(cuts) else b
+            idx = range(start, end)
+            if not any(lines[i].strip() for i in idx):
+                continue
+            low = _clean(top(start)).lower()
+            container = _is_section(low, ("backlog",) + CONTAINERS)
+            out.append({"lines": [start + 1, end], "section": above(start)[1] or "(before the first heading)",
+                        "open_work": container or _open_work([lines[i] for i in idx])})
     return out
 
 
-def _read(path: Path) -> bytes | None:
+def _read(path: Path, strict: bool = False) -> bytes | None:
+    """The file's bytes; None when absent. Unreadable: None, or (strict) an EffortError
+    naming the path, so a locked or protected file is not mistaken for an absent one."""
     try:
-        return path.read_bytes()
-    except OSError:
+        raw = path.read_bytes()
+    except FileNotFoundError:
         return None
+    except OSError as e:
+        if strict:
+            raise EffortError(f"cannot read {path}: {e}")
+        return None
+    if strict and (raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw):
+        raise EffortError(f"{path.name} is not UTF-8 (it looks like UTF-16, as PowerShell 5 writes with `>`); "
+                          "save it as UTF-8 and run again")
+    return raw
 
 
 # ---- apply -----------------------------------------------------------------
@@ -574,7 +602,7 @@ def validate(root, prop) -> dict:
         raise EffortError("the proposal has no source hash for PLAN.md")
     raws, totals = {}, {}
     for name in FILES:
-        raw = _read(cur / name)
+        raw = _read(cur / name, strict=True)
         want = src.get(name)
         have = _sha(raw) if raw is not None else None
         if name in src and not (isinstance(want, dict) and isinstance(want.get("sha256"), str)):
@@ -588,6 +616,9 @@ def validate(root, prop) -> dict:
     history = prop.get("history")
     if not isinstance(efforts, list) or not isinstance(history, dict):
         raise EffortError("the proposal needs an efforts list and a history object")
+    if "sections" not in history:
+        raise EffortError("this proposal was made by Synapse 2.9.0, which could send open work to history; "
+                          "run `synapse effort migrate` again and confirm the new proposal")
     seen, plan_used, exec_used, out = set(), set(), set(), []
     for e in efforts + [history]:
         is_hist = e is history

@@ -3,7 +3,7 @@
 ## 2.9.1 — 2026-11-16 — Fixes from the first large migration
 
 No store schema change. The `synapse effort migrate` proposal keeps version 1;
-a 2.9.0 proposal still applies. Found by one field run on Windows that split a
+a 2.9.0 proposal is refused (see Fixed). Found by one field run on Windows that split a
 653-line `PLAN.md` and a 127-line `EXECUTION.md`: the proposal opened 18
 efforts, all `active`, where 6 were open, 2 parked and the rest finished.
 
@@ -25,6 +25,15 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
   open work, and a note counts them. A heading is a standard or container
   section (Purpose, Progress, Phases ...) only when its text equals the name,
   so "Progress bar component" is a unit.
+- **Review fixes to the proposal.** `history.sections` has one entry per
+  section, headings included, so a heading-only run with open work is no
+  longer unlisted; a note names every section (15 at most); content under a
+  Backlog or container heading counts as open work, and 13 more open words
+  were added. The migrate skill shows every section, not only the open ones.
+  A proposal without `history.sections` (made by 2.9.0) is refused. A UTF-16
+  `PLAN.md` or `EXECUTION.md` (PowerShell 5 `>`) or an unreadable one is
+  refused, not read as garbage or dropped. A note says `NOTES.md` is copied
+  whole into the history effort.
 - **Slugs** are cut at a word boundary, not mid-word at 40 characters.
 - **Second run after retiring.** `synapse effort migrate` now says the
   project already uses effort folders, not "no PLAN.md to split". The docs

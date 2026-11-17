@@ -111,9 +111,11 @@ class ProposeTests(MigrateBase):
         self.assertTrue(any("Resume" in n for n in prop["notes"]))
         # every history range with text is listed, with its section and open-work flag
         secs = prop["history"]["sections"]
-        self.assertEqual([x["lines"] for x in secs], [a for a in prop["history"]["plan"]
-                         if any(l.strip() and not l.startswith("#") for l in
-                                PLAN.decode().splitlines()[a[0] - 1:a[1]])])
+        plan_lines = PLAN.decode().splitlines()
+        listed = {n for x in secs for n in range(x["lines"][0], x["lines"][1] + 1)}
+        self.assertLessEqual(listed, hist)
+        self.assertTrue(all(plan_lines[n - 1].strip() == "" or n in listed for n in hist))
+        self.assertGreater(len(secs), len(prop["history"]["plan"]))   # one entry per section, not per run
         self.assertTrue(all(set(x) == {"lines", "section", "open_work"} for x in secs))
         self.assertTrue(any(x["open_work"] for x in secs))   # the Backlog has open boxes
         self.assertTrue(any("outside every effort go to history" in n for n in prop["notes"]), prop["notes"])
@@ -649,16 +651,17 @@ class StatusTests(MigrateBase):
             prop = self.propose()
             self.assertEqual([(e["status"], e["suggest"]) for e in prop["efforts"]], [("active", "")], text)
 
-    def test_2_9_proposal_without_new_keys_still_applies(self):
+    def test_2_9_proposal_without_new_keys_is_refused(self):
         prop = self.propose()
         for e in prop["efforts"]:
             e.pop("status_basis")
             e.pop("suggest")
         prop["history"].pop("sections")
-        prop["history"]["units"] = []   # a 2.9.0 key: ignored
+        prop["history"]["units"] = []   # a 2.9.0 key
         r = self.apply(prop)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(effort.read(self.proj, "phase-c-valve-mapper")["status"], "active")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("made by Synapse 2.9.0", r.stderr)
+        self.assertEqual(self.efforts_names(), [])
 
     def test_a_parked_edit_applies_as_parked(self):
         prop = self.propose()
@@ -1440,16 +1443,18 @@ class SuggestNeverDecideTests(MigrateBase):
         self.assertEqual([e["slug"] for e in prop["efforts"]], ["search"])
         self.assertEqual(prop["history"]["sections"], [
             {"lines": [1, 3], "section": "(before the first heading)", "open_work": True},
-            {"lines": [7, 11], "section": "Backlog", "open_work": True}])
+            {"lines": [7, 9], "section": "Outcome", "open_work": False},
+            {"lines": [10, 11], "section": "Backlog", "open_work": True}])
         note = [n for n in prop["notes"] if "outside every effort" in n][0]
-        self.assertEqual(note, "2 line range(s) outside every effort go to history; 2 of them hold open work: "
-                               "(before the first heading) 1-3, Backlog 7-11. Give a range to an effort by "
-                               "editing the proposal if it is live work.")
+        self.assertEqual(note, "3 section(s) outside every effort go to history, 2 with open work: "
+                               "(before the first heading) 1-3 (open work), Backlog 10-11 (open work), Outcome 7-9. "
+                               "Give a range to an effort by editing the proposal if it is live work.")
         self.put("PLAN.md", b"## Search\n- [ ] y\n\n## Outcome\nAll shipped.\n")
         sec = self.propose()["history"]["sections"]
         self.assertEqual(sec, [{"lines": [4, 5], "section": "Outcome", "open_work": False}])
-        self.put("PLAN.md", b"# Plan\n\n## Search\n- [ ] y\n")   # a title line alone is not content
-        self.assertEqual(self.propose()["history"]["sections"], [])
+        self.put("PLAN.md", b"# Plan\n\n## Search\n- [ ] y\n")   # a title line is content too
+        self.assertEqual(self.propose()["history"]["sections"],
+                         [{"lines": [1, 2], "section": "Plan", "open_work": False}])
 
     def test_open_work_forms_and_words_cancel_a_history_suggestion(self):
         forms = ["- \u2610 a", "- \u25a1 a", "- \u2b1c a", '<input type="checkbox"> a', "<INPUT TYPE=checkbox disabled> a",
@@ -1524,7 +1529,7 @@ class SuggestNeverDecideTests(MigrateBase):
         prop = self.propose()
         self.assertEqual([(e["slug"], e["suggest"]) for e in prop["efforts"]],
                          [("search", ""), ("done-thing", "history")])   # suggested, not moved
-        self.assertEqual([x["lines"] for x in prop["history"]["sections"]], [[9, 10]])   # "# P" alone is no content
+        self.assertEqual([x["lines"] for x in prop["history"]["sections"]], [[1, 2], [9, 10]])   # the title line is listed too
         r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = []
@@ -1557,7 +1562,7 @@ class SuggestNeverDecideTests(MigrateBase):
         after = {p.relative_to(closed).as_posix(): p.read_bytes() for p in closed.rglob("*") if p.is_file()}
         self.assertEqual({k: v for k, v in after.items() if k in before}, before)
 
-    def test_a_2_9_0_shaped_proposal_still_applies(self):
+    def test_a_2_9_0_shaped_proposal_is_refused(self):
         self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Old thing \u2014 done\n- [x] a\n"))
         prop = self.propose()
         old = {"version": 1, "source": prop["source"],
@@ -1568,8 +1573,146 @@ class SuggestNeverDecideTests(MigrateBase):
                            "plan": [[1, 2], [6, 7]], "execution": [], "units": [{"name": "Old thing", "plan": [6, 7], "basis": "x"}]},
                "notes": [], "fact_candidates": []}
         r = self.apply(old)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("made by Synapse 2.9.0", r.stderr)
+        self.assertEqual(self.efforts_names(), [])
+
+
+class ReviewFixTests(MigrateBase):
+    """Review of 0840acd: nothing from PLAN.md or EXECUTION.md reaches history unlisted."""
+
+    def setUp(self):
+        super().setUp()
+        (self.cur / "EXECUTION.md").unlink()
+
+    def secs(self, plan):
+        self.put("PLAN.md", plan.encode("utf-8"))
+        prop = self.propose()
+        return prop, prop["history"]["sections"]
+
+    def test_item1_heading_only_runs_are_listed_per_section(self):
+        cases = [
+            ("## Search\n- [x] a\n## Backlog\n### Dark mode\n### TODO: SSO rewrite\n", {4, 5}),
+            ("# Plan\n### Search \u2014 remaining: ranking\n### Export\n## Search2\n- x\n", {2, 3}),
+            ("## Roadmap\n#### Search\n#### Export\n## A\n- x\n", {2, 3}),
+            ("# PLAN \u2014 Billing rewrite (phase 3 remaining)\n\n## Phase 1\n- x\n", {1}),
+        ]
+        for plan, must in cases:
+            with self.subTest(plan=plan):
+                prop, secs = self.secs(plan)
+                lines = plan.splitlines()
+                listed = {n for x in secs for n in range(x["lines"][0], x["lines"][1] + 1)}
+                for a, b in prop["history"]["plan"]:
+                    for n in range(a, b + 1):
+                        if lines[n - 1].strip():
+                            self.assertIn(n, listed, (plan, n))
+                self.assertTrue(must <= listed, (plan, must, listed))
+        prop, secs = self.secs("## Search\n- [x] a\n## Backlog\n### Dark mode\n### TODO: SSO rewrite\n")
+        by = {x["section"]: x for x in secs}
+        self.assertTrue(by["TODO: SSO rewrite"]["open_work"])
+        self.assertTrue(by["Dark mode"]["open_work"])   # under Backlog
+
+    def test_item5_each_history_section_is_its_own_entry(self):
+        plan = ("## Purpose\nWhy.\n## Constraints\n- keep it small\n## Backlog\n- [ ] export\n"
+                "## Progress\n- [ ] ship\n")
+        prop, secs = self.secs(plan)
+        self.assertEqual(secs, [
+            {"lines": [1, 2], "section": "Purpose", "open_work": False},
+            {"lines": [3, 4], "section": "Constraints", "open_work": False},
+            {"lines": [5, 6], "section": "Backlog", "open_work": True},
+            {"lines": [7, 8], "section": "Progress", "open_work": True}])
+        self.assertEqual(prop["history"]["plan"], [[1, 8]])
+
+    def test_item2_a_2_9_0_proposal_is_refused(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Old thing \u2014 done\n- [x] a\n"))
+        prop = self.propose()
+        prop["history"].pop("sections")
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("made by Synapse 2.9.0", r.stderr)
+        self.assertIn("run `synapse effort migrate` again", r.stderr)
+        self.assertEqual(self.efforts_names(), [])
+
+    def test_item2_an_edited_2_9_1_proposal_still_applies(self):
+        self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Old thing \u2014 done\n- [x] a\n\n## Export\n- [ ] z\n"))
+        prop = self.propose()
+        prop["efforts"] = [e for e in prop["efforts"] if e["slug"] != "old-thing"]
+        prop["efforts"][0]["plan"] += prop["efforts"][1]["plan"]   # merge Export into Search
+        del prop["efforts"][1]
+        r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(effort.read(self.proj, "search")["status"], "parked")
+
+    def test_item3_every_section_open_words_and_backlog(self):
+        plan = ("## Backlog\n- Add CSV export\n- need to migrate EU users\n"
+                "## Decision Log\nOpen question: shard the index?\n")
+        prop, secs = self.secs(plan)
+        self.assertEqual([(x["section"], x["open_work"]) for x in secs],
+                         [("Backlog", True), ("Decision Log", True)])
+        prop, secs = self.secs("## Roadmap\n1. Search \u2014 planned\n2. Export \u2014 not finished\n")
+        self.assertTrue(secs and all(x["open_work"] for x in secs), secs)
+        for word in ("to do", "to-do", "unfinished", "not finished", "incomplete", "need to", "needs", "awaiting",
+                     "waiting on", "planned", "upcoming", "open question", "\u23f3", "\U0001F6A7"):
+            with self.subTest(word=word):
+                self.assertTrue(effort_migrate._open_work([f"x {word} y"]), word)
+        prop, secs = self.secs("## Decision Log\nPlain text.\n")
+        self.assertEqual([x["open_work"] for x in secs], [False])
+
+    def test_item3b_the_note_names_every_section_and_caps_at_15(self):
+        plan = "## Decision Log\n" + "".join(f"### Topic {i}\nline {i}\n" for i in range(20)) + "## Backlog\n- [ ] z\n"
+        prop, secs = self.secs(plan)
+        self.assertEqual(len(secs), 22)
+        note = [n for n in prop["notes"] if "outside every effort" in n][0]
+        self.assertIn("Backlog 42-43 (open work)", note)
+        self.assertIn("and 7 more", note)
+        self.assertEqual(note.count("Topic"), 13)   # 15 named in all: Backlog first, then Decision Log
+        prop, secs = self.secs("## Decision Log\nPlain.\n## Backlog\n- [ ] z\n")
+        note = [n for n in prop["notes"] if "outside every effort" in n][0]
+        self.assertIn("Decision Log 1-2", note)
+        self.assertIn("Backlog 3-4 (open work)", note)
+        self.assertNotIn("more", note)
+
+    def test_item4_utf16_files_are_refused(self):
+        for name in ("PLAN.md", "EXECUTION.md"):
+            with self.subTest(name=name):
+                self.put("PLAN.md", b"## Search\n- [ ] y\n")
+                self.put("EXECUTION.md", b"# EXECUTION\n")
+                self.put(name, "## Search\nNext: tune\n".encode("utf-16"))
+                r = self.cli_migrate()
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(f"{name} is not UTF-8", r.stderr)
+                self.assertIn("PowerShell 5", r.stderr)
+        self.put("PLAN.md", b"## Search\n- [ ] y\n")
+        self.put("EXECUTION.md", b"# EXECUTION\n")
+        prop = self.propose()
+        self.put("PLAN.md", "## Search\nNext: tune\n".encode("utf-16-be"))
+        prop["source"]["PLAN.md"]["sha256"] = hashlib.sha256(self.cur.joinpath("PLAN.md").read_bytes()).hexdigest()
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not UTF-8", r.stderr)
+
+    def test_item6_an_unreadable_file_is_refused_not_dropped(self):
+        self.put("EXECUTION.md", b"# EXECUTION \u2014 Search\n")
+        self.put("PLAN.md", b"## Search\n- [ ] y\n")
+        real = Path.read_bytes
+
+        def fake(path):
+            if path.name == "EXECUTION.md":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", fake):
+            with self.assertRaises(effort_migrate.EffortError) as cm:
+                effort_migrate.propose(self.proj)
+        self.assertIn("EXECUTION.md", str(cm.exception))
+        self.assertIn("Permission denied", str(cm.exception))
+        self.assertEqual(effort_migrate.propose(self.proj)["source"].keys(), {"PLAN.md", "EXECUTION.md"})
+
+    def test_item6_a_note_says_notes_md_is_copied_whole(self):
+        self.put("PLAN.md", b"## Search\n- [ ] y\n")
+        self.assertTrue(any("current/NOTES.md is copied whole into the history effort" in n
+                            for n in self.propose()["notes"]))
+        (self.cur / "NOTES.md").unlink()
+        self.assertFalse(any("NOTES.md" in n for n in self.propose()["notes"]))
 
 
 if __name__ == "__main__":

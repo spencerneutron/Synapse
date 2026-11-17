@@ -55,12 +55,16 @@ EXECUTION.md"); a done title with no open work only sets `suggest` to
 Lines outside every effort (the standard sections, the title line, text before
 the first heading, anything under a container such as `## Roadmap` that is not
 a `###` heading or a `- **bold**` bullet) go to `history`. `history.sections`
-lists each run of them that holds text: `lines` (`[first, last]`), `section`
-(the heading above its first open-work line, else above its first text line,
-or "(before the first heading)") and `open_work`. A note names the ones with
-open work. `apply` ignores `suggest`, `status_basis` and `sections`, so an
-unedited proposal hides nothing: a unit reaches history only when its effort
-is deleted from `efforts`.
+lists one entry per section (from a heading, or the start of the file, to the
+next heading or effort; headings count as text): `lines` (`[first, last]`),
+`section` (its heading, or "(before the first heading)") and `open_work`
+(an open box or word, or anything under a Backlog or container heading). A
+note names every section (15 at most, open ones first). `apply` ignores
+`suggest`, `status_basis` and `sections`, so an unedited proposal hides
+nothing: a unit reaches history only when its effort is deleted from
+`efforts`. The proposal refuses a `PLAN.md` or `EXECUTION.md` that is not
+UTF-8 (UTF-16 from PowerShell 5 `>`) or cannot be read, and `apply` refuses a
+proposal without `history.sections` (made by 2.9.0): run step 1 again.
 
 If `current/` was already split and has not changed since, this step and
 step 3 refuse and name the snapshot. Tell the user. Retire `current/`
@@ -82,9 +86,12 @@ question per effort. On a plan of about 18 units this is 3 or 4 questions:
    them are waiting (and on what: `"status": "waiting"` needs `waiting_on`) or
    parked? The rest stay active. Start with those whose basis is "no status
    found".
-4. Show `history.sections` and ask about each one with `open_work` true (name,
-   lines, a short quote): is it live work that needs an effort? Also show the
-   Fact candidates and ask which are repo-wide constraints.
+4. Show EVERY entry of `history.sections` (section and lines), the ones with
+   `open_work` true first and marked; `open_work` only orders them, since a
+   word the detector does not know can hide open work. Ask: which of these
+   are live work that needs an effort? Quote the open ones. Also show the
+   Fact candidates and ask which are repo-wide constraints. Say that
+   `current/NOTES.md` is copied whole into the history effort.
 
 Edit the JSON to the answers. Moving an effort to history means deleting it
 from `efforts`: its lines are then assigned to no effort and fall to
