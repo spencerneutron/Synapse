@@ -12,49 +12,55 @@ synapse effort migrate > proposal.json
 
 Write `proposal.json` outside the repo or in `.claude-work/.tmp/`. The
 proposal is JSON with `version`, `source` (the `sha256` and `lines` of
-`PLAN.md` and `EXECUTION.md`), `efforts` (one per open unit, a heading or
-`Phase` item: `slug`, `title`, `status`, `waiting_on`, and the line ranges
-`plan` and `execution`, each a list of `[first, last]`), `history` (the
-closed effort for the finished units: `slug`, `title`, `plan`, `execution`),
-`fact_candidates` (`line`, `text`) and `notes`.
+`PLAN.md` and `EXECUTION.md`), `efforts` (one per unit, a heading or `Phase`
+item: `slug`, `title`, `status`, `suggest`, `status_basis`, `waiting_on`, and
+the line ranges `plan` and `execution`, each a list of `[first, last]`),
+`history` (the closed effort for everything outside an effort: `slug`,
+`title`, `plan`, `execution`, `sections`), `fact_candidates` (`line`, `text`)
+and `notes`.
 
-Each effort also has a `status` and a `status_basis`: the words that gave it
-that status. A false "done" hides live work and a false "active" costs one
-confirmation, so only narrow, explicit evidence finishes a unit (sends it to
-`history`):
+The proposal suggests and the user decides. Every effort has `status:
+"active"`; the detector never parks a unit and never sends one to history.
+Each effort carries two advisory keys:
 
-- its own first line carries a mark: a check mark, its own checked box
-  (`- [x] **Label**`, `### [x] ...`), "(done)" or "(cancelled)";
-- its name is a done word, or `<name> — done` (also `-`, `:` or `(done)`), with a
-  date at most ("## Payments — done 2026-09-01", "## Phase 1 — DONE"; not
-  "done in v2", "merged to main", "step 1: done");
-- a `Status:` line before the unit's first sub-heading that is just a done word
-  (done, complete, finished, shipped, merged, released, cancelled), with a date
-  at most;
-- it has checkboxes and all are checked.
+- `suggest`: `"history"` (it looks finished), `"parked"` (it says "not
+  started") or `""` (no suggestion).
+- `status_basis`: the reason in words, such as "suggest history: its heading
+  says done", "suggest parked: its heading says not started", "looks finished
+  but has open work; confirm with the user" or "no status found; confirm with
+  the user".
 
-Open work cancels all four: any open box in any form (`[ ]`, `[]`, `[~]`, in a
-table, a quote or a code fence) or the words TODO, FIXME, remaining, pending,
-"not done", "not yet", "in progress", WIP, blocked anywhere in the unit (for a
-phase heading, in the bullets under it too). So does a `Status:` line that does
-not say done, and a crossed mark (❌) or a struck word. Such a unit stays
-`active` with the basis "looks finished but has open work; confirm with the
-user" (or "its Status line does not say done; confirm with the user").
+`suggest` is `"history"` when the unit shows a done signal and has no open
+work: its own mark (a check mark, its own checked box, "(done)",
+"(cancelled)"), a name that is a done word or `<name> — done` (also `-`, `:`
+or `(done)`), a `Status:` line that is just a done word, all boxes checked, or
+a weaker hint (a done word with a note such as "done, see PR 4", or a checked
+`## Progress` line that names its phase; the basis then reads "suggest
+history: looks finished (...)"). Open work always cancels it: any open box in
+any form (`[ ]`, `[]`, `[~]`, ☐, ⬜, an unchecked HTML checkbox, in a table, a
+quote or a code fence) or the words TODO, FIXME, remaining, pending, in
+progress, WIP, blocked, not started, next, left, outstanding, still to, TBD,
+later, deferred, on hold, follow-up, reopened anywhere in the unit (for a
+phase heading, in the bullets under it too). So does a `Status:` line that
+does not say done, and a crossed mark (❌, ⚠) or a struck word. "not started"
+gives `"parked"`.
 
-Weaker hints only change the basis to "looks finished (...); confirm with the
-user" and never move the unit: a done word with a note ("done, see PR 4",
-"merged in #12", "shipped in v1.4") or a checked `## Progress` line that names
-its phase. "not started" parks the unit (`parked`). Any other unit is `active`
-with the basis "no status found; confirm with the user".
+`EXECUTION.md` always goes to an effort: the one whose title or name equals
+its title (after normalizing case and punctuation), else a new effort with an
+empty `plan`. A done title or a template placeholder such as `<active task>`
+does not change that (a placeholder gets the title "Active task from
+EXECUTION.md"); a done title with no open work only sets `suggest` to
+`"history"`. A blank `EXECUTION.md` goes to history.
 
-`history.units` lists each finished unit (`name`, `plan` range, `basis`).
-`EXECUTION.md` is the one active task. It is matched to an effort by its
-title (the title equals the effort's title or name after normalizing case and
-punctuation); a matching finished or parked unit becomes `active` and leaves
-history. With no match it gets a new effort with an empty `plan`. A title that
-is strictly `<name> — done` ("Trellis hotfix: merged to main" is not), or a template placeholder such as `<active task>`, sends it to
-history; if it is live, assign it to an effort by hand. `apply` ignores
-`status_basis` and `units`.
+Lines outside every effort (the standard sections, the title line, text before
+the first heading, anything under a container such as `## Roadmap` that is not
+a `###` heading or a `- **bold**` bullet) go to `history`. `history.sections`
+lists each run of them that holds text: `lines` (`[first, last]`), `section`
+(the heading above its first open-work line, else above its first text line,
+or "(before the first heading)") and `open_work`. A note names the ones with
+open work. `apply` ignores `suggest`, `status_basis` and `sections`, so an
+unedited proposal hides nothing: a unit reaches history only when its effort
+is deleted from `efforts`.
 
 If `current/` was already split and has not changed since, this step and
 step 3 refuse and name the snapshot. Tell the user. Retire `current/`
@@ -63,24 +69,28 @@ every effort, so only on the user's word).
 
 ## 2. Confirm with the user
 
-Show the user, in short form:
+Show the user the efforts in short form (slug, title, lines) and where
+`EXECUTION.md` landed (its `## Resume` among it), then ask in groups, not one
+question per effort. On a plan of about 18 units this is 3 or 4 questions:
 
-- the proposed efforts: slug, title, the lines each takes, and each one's
-  `status` with its `status_basis`
-- the finished units that go to `history` (`history.units`, each with its
-  basis)
-- where `EXECUTION.md` landed (its `## Resume` among it) and whether parts of
-  it belong to other efforts
-- the Fact candidates
+1. ONE question listing every effort whose `suggest` is `"history"` (slug,
+   title, `status_basis`): which of these go to history? Offer all, none, or
+   name the exceptions.
+2. ONE question listing every effort whose `suggest` is `"parked"`: which of
+   these are parked? (A parked one gets `"status": "parked"`.)
+3. ONE question showing the remaining efforts (`suggest` is `""`): which of
+   them are waiting (and on what: `"status": "waiting"` needs `waiting_on`) or
+   parked? The rest stay active. Start with those whose basis is "no status
+   found".
+4. Show `history.sections` and ask about each one with `open_work` true (name,
+   lines, a short quote): is it live work that needs an effort? Also show the
+   Fact candidates and ask which are repo-wide constraints.
 
-Ask the user to confirm the status of every effort, starting with those whose
-basis is "no status found": a wrong status is the likeliest error in the
-proposal. Also ask whether any unit in `history.units` is not finished.
-
-Ask for corrections: rename a slug, merge two efforts, move a line range,
-assign a part of `EXECUTION.md` to the effort it belongs to. Edit the JSON to
-what the user confirms. Lines assigned to no effort go to `history`, so
-nothing is lost.
+Edit the JSON to the answers. Moving an effort to history means deleting it
+from `efforts`: its lines are then assigned to no effort and fall to
+`history`. Also ask for corrections: rename a slug, merge two efforts, move a
+line range, assign a part of `EXECUTION.md` to the effort it belongs to. Lines
+assigned to no effort go to `history`, so nothing is lost.
 
 ## 3. Apply
 

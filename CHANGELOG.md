@@ -9,18 +9,22 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
 
 ### Fixed
 
-- **Status in the proposal.** Only explicit marks, `<name> — done`, a bare
-  `Status: done`, or all boxes checked close a unit and send it to history;
-  open work anywhere in the unit (an open box in any form, TODO, "remaining",
-  "pending") cancels that. "not started" proposes the unit `parked`. Anything
-  else, such as "done, see PR 4", "merged to main" or a checked `## Progress`
-  line, is proposed `active` for the user to confirm, and its `status_basis`
-  says "looks finished (...); confirm with the user". Each effort carries a
-  `status_basis`, and `history.units` lists the finished units with theirs.
-- **The active task.** `EXECUTION.md` is proposed for the effort of its title,
-  or for a new effort with an empty `plan`, instead of going to history. A
-  finished or parked unit of that title becomes `active`; a placeholder title
-  goes to history with a note.
+- **The proposal suggests; the user decides.** Every unit becomes an effort
+  with status `active`. The detector never parks a unit or sends one to
+  history: each effort carries `suggest` (`history`, `parked` or none) and a
+  `status_basis` with the reason (explicit marks, `<name> — done`, a bare
+  `Status: done`, all boxes checked and "not started" give a suggestion, as do
+  weaker hints; open work in any form cancels a history suggestion). An
+  unedited `--apply` hides nothing. The migrate skill asks about the
+  suggestions in grouped questions (3-4 on an 18-unit plan).
+- **The active task.** `EXECUTION.md` always goes to an effort: the one of its
+  title, else a new effort with an empty `plan`, also when its title says done
+  or is a placeholder. A blank one goes to history.
+- **Content outside every effort is listed.** `history.sections` names each
+  run of such lines that holds text, with its section and whether it holds
+  open work, and a note counts them. A heading is a standard or container
+  section (Purpose, Progress, Phases ...) only when its text equals the name,
+  so "Progress bar component" is a unit.
 - **Slugs** are cut at a word boundary, not mid-word at 40 characters.
 - **Second run after retiring.** `synapse effort migrate` now says the
   project already uses effort folders, not "no PLAN.md to split". The docs

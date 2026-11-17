@@ -14,15 +14,17 @@ split); while current/ still matches it, propose and apply refuse unless given -
 make a fresh current/PLAN.md look like the pre-split copy). A later run without
 current/PLAN.md reports that the project is already split; it is not the "nothing here" case.
 
-Every unit gets a status and a `status_basis` saying why; history lists its `units`.
-Only narrow, explicit evidence sends a unit to history (its own mark, a name that ends in
-"- done", a bare "Status: done", or every checkbox checked), and open work in the unit cancels
-it. A weaker hint (a done word with a note, a checked Progress line) only changes the basis
-to "looks finished (...); confirm with the user"; the unit stays an effort, because a false
-"done" hides live work and a false "active" costs one confirmation. "Not started" parks a
-unit. EXECUTION.md is the one active task: it goes to the effort of that name, or to a new
-effort, unless its title is strictly "<name> - done". Both keys are advisory: apply ignores
-them.
+The proposal suggests; the user decides. Every unit with a heading becomes an effort with
+status "active" (the detector never sets parked and never sends a unit to history). An effort
+carries `suggest` ("history", "parked" or "") and `status_basis`, the human reason. "history"
+means a done signal (its own mark, a name that ends in "- done", a Status line, every box
+checked, or a weaker hint) and no open work anywhere in the unit; open work always cancels it.
+"parked" means "not started". EXECUTION.md with any text always goes to an effort (the one of
+its title, else a new one); a blank one goes to history. Lines outside every effort (the
+standard sections, text before the first heading) go to history and are listed under
+`history.sections` with an `open_work` flag, so an unedited --apply hides nothing: a unit
+reaches history only when the user deletes its effort from the proposal. `suggest`,
+`status_basis` and `history.sections` are advisory: apply ignores them.
 
 The proposal lists line ranges of PLAN.md and EXECUTION.md per effort; every line
 lands in exactly one effort or in the closed `history` effort. Apply copies the
@@ -73,7 +75,7 @@ _NS = r"not[ \t]+(?:yet[ \t]+)?started\b(?:[ \t]+yet\b)?"
 SIG_NOT_STARTED = re.compile(rf"{_SEP}{_NS}{_TAIL}", re.I)
 VALUE_NOT_STARTED = re.compile(rf"^{_NS}{_TAIL}", re.I)
 STATUS_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*status[*_]*(?:[ \t]*:|[ \t]+[—–-][ \t]+)[ \t]*[*_]*[ \t]*(.+?)[ \t*_]*$", re.I)
-CROSSED = re.compile(r"[❌✗✖✘]")
+CROSSED = re.compile(r"[❌✗✖✘⚠]")
 STRUCK = re.compile(rf"~~[^~]*?\b(?:{_DONE_WORDS})\b[^~]*?~~", re.I)
 PHASE = re.compile(r"\bPhase[ \t]+([A-Za-z0-9]+(?:\.[0-9]+)*)", re.I)
 TITLE = re.compile(r"^(Phase[ \t]+[A-Za-z0-9]+)[ \t]*[—–:.\-]+[ \t]*(.+)$", re.I)
@@ -88,15 +90,17 @@ NAME_PLAIN = re.compile(rf"^(?:{_DONE_WORDS}){_DT}\.?$", re.I)
 NAME_SEP = re.compile(rf"^(?P<name>\S.*?)(?P<sep>[ ][—–-][ ]|:[ ])(?:{_DONE_WORDS}){_DT}\.?$", re.I)
 NAME_PAREN = re.compile(rf"^(?P<name>\S.*?)(?P<sep>[ ]\()(?:{_DONE_WORDS})(?:[ ]+{_DATE})?\)\.?$", re.I)
 NAME_BAD_CHARS = re.compile(r"[—–:();,/]")
-NAME_BAD_WORDS = re.compile(r"\b(?:not|never|pending|todo|to[ ]do|wip|in[ ]progress|open|blocked|partial|partially|step|part|of)\b", re.I)
+NAME_BAD_WORDS = re.compile(r"\b(?:not|never|pending|todo|to[ ]do|wip|in[ ]progress|open|blocked|partial|partially|almost|nearly|mostly|step|part|of)\b", re.I)
 # S3: a Status value that is just a done word, optionally with a date
 VALUE_DONE = re.compile(rf"^(?:{_DONE_WORDS}){_DT}\.?$", re.I)
-# open work cancels every strong signal, wherever it stands in the unit (code and quotes too)
-OPEN_BOX = re.compile(r"\[[^\]xX✓✔]{0,3}\]")
-OPEN_WORDS = re.compile(r"\b(?:TODO|FIXME|remaining|pending|not[ \t]+done|not[ \t]+yet|in[ \t]+progress|WIP|blocked)\b", re.I)
+# open work cancels every done signal, wherever it stands in the unit (code and quotes too)
+OPEN_BOX = re.compile(r"\[[^\]xX✓✔]{0,3}\]|[☐□⬜]|<input\b(?![^>]*\bchecked\b)[^>]*\btype\s*=\s*[\"']?checkbox", re.I)
+OPEN_WORDS = re.compile(
+    r"\b(?:TODO|FIXME|remaining|pending|not[ \t]+done|not[ \t]+yet|not[ \t]+started|in[ \t]+progress|WIP|blocked|"
+    r"next|left|outstanding|still[ \t]+to|TBD|later|deferred|on[ \t]+hold|follow-?ups?|re-?opened)\b", re.I)
 # weak hint: a done word that is not negated or qualified
 DONE_WORD = re.compile(rf"\b(?:{_DONE_WORDS})\b", re.I)
-QUALIFIED = re.compile(r"\b(?:not|never|isn['’]t|wasn['’]t|partial|partially|partly|almost|nearly|mostly)\b|\d+%", re.I)
+QUALIFIED = re.compile(r"\b(?:not|never|isn['’]t|wasn['’]t|partial|partially|partly|almost|nearly|mostly|except|but|then|criteria|reverted|rollback|rolled[ \t]+back|definition[ \t]+of)\b|\d+(?:%|[ \t]*/[ \t]*\d+)", re.I)
 CONFIRM = "; confirm with the user"
 
 
@@ -217,8 +221,8 @@ def _ranges(numbers) -> list[list[int]]:
 
 # ---- the proposal ----------------------------------------------------------
 
-def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
-    """(units, fact candidates). A unit: start, end (0-based, end exclusive), name, finished."""
+def _code_mask(lines: list[str]) -> list[bool]:
+    """Per line: whether it is inside (or opens or closes) a fenced code block."""
     code, fence = [], None
     for line in lines:
         m = FENCE.match(line)
@@ -231,6 +235,19 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
             code.append(True)
         else:
             code.append(False)
+    return code
+
+
+def _is_section(low: str, names: tuple) -> bool:
+    """The heading text is one of `names`, optionally followed by non-letters only
+    ("Progress", "Outcome:", "Phases (2)"); "Progress bar component" is an ordinary unit."""
+    return any(low.startswith(n) and not re.search(r"[^\W\d_]", low[len(n):]) for n in names)
+
+
+def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
+    """(units, fact candidates). A unit: start, end (0-based, end exclusive), name, suggest
+    ("history", "parked" or ""), basis. Every unit becomes an effort; `suggest` only advises."""
+    code = _code_mask(lines)
 
     starts, sect, facts, progress = [], None, [], []
     for i, line in enumerate(lines):
@@ -243,11 +260,11 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
             if len(m.group(1)) == 1:
                 sect = None
                 starts.append({"at": i, "label": None})
-            elif low.startswith(STANDARD):
+            elif _is_section(low, STANDARD):
                 sect = ("progress" if low.startswith("progress")
                         else "constraints" if low.startswith("constraints") else "std")
                 starts.append({"at": i, "label": None})
-            elif low.startswith(CONTAINERS):
+            elif _is_section(low, CONTAINERS):
                 sect = "container"
                 starts.append({"at": i, "label": None})
             else:
@@ -314,7 +331,6 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
                 strong = "every checkbox in it is checked"
             if status_other:
                 strong = None
-        finished = bool(strong) and not is_open and not ns
         # weak hints only shape the basis
         hint = None
         if not crossed:
@@ -326,20 +342,21 @@ def parse_plan(lines: list[str]) -> tuple[list[dict], list[dict]]:
             ref = re.compile(rf"\bPhase[ \t]+{re.escape(ph.group(1))}(?![A-Za-z0-9]|\.[0-9])", re.I)
             if any(ref.search(l) for l in progress):
                 hint = "Progress lists it as checked"
-        if finished:
-            basis = strong
-        elif ns:
-            basis = "its " + ("Status line" if ns_status else "heading") + " says not started"
-        elif strong or (hint and is_open):
+        suggest = ""
+        if ns:
+            suggest = "parked"
+            basis = "suggest parked: its " + ("Status line" if ns_status else "heading") + " says not started"
+        elif (strong or hint) and not is_open:
+            suggest = "history"
+            basis = f"suggest history: {strong}" if strong else f"suggest history: looks finished ({hint})"
+        elif strong or hint:
             basis = "looks finished but has open work" + CONFIRM
-        elif hint:
-            basis = f"looks finished ({hint})" + CONFIRM
         elif has_status:
             basis = "its Status line does not say done" + CONFIRM
         else:
             basis = "no status found" + CONFIRM
-        units.append({"start": s["at"], "end": end, "name": _strip_status(_clean(label)) or _clean(label), "finished": finished,
-                      "parked": ns and not finished, "basis": basis})
+        units.append({"start": s["at"], "end": end, "name": _strip_status(_clean(label)) or _clean(label),
+                      "suggest": suggest, "basis": basis})
     return units, facts
 
 
@@ -382,8 +399,9 @@ def _retired_folder(root) -> str | None:
 
 def _exec_title(raw: bytes | None) -> tuple[str | None, bool]:
     """(task title of EXECUTION.md or None, whether its title line says done)."""
-    for line in _text(raw or b""):
-        m = re.match(r"^#[ \t]+(.+?)\s*$", line)
+    lines = _text(raw or b"")
+    for line, in_code in zip(lines, _code_mask(lines)):
+        m = None if in_code else re.match(r"^#[ \t]+(.+?)\s*$", line)
         if not m:
             continue
         text = " ".join(re.sub(r"\*\*|__|`", "", m.group(1)).split())
@@ -413,88 +431,115 @@ def propose(root, again: bool = False) -> dict:
         exec_n = len(exec_raw.splitlines(keepends=True))
         source["EXECUTION.md"] = {"sha256": _sha(exec_raw), "lines": exec_n}
 
-    used, efforts, taken, finished = set(), [], set(), []
+    used, efforts, taken = set(), [], set()
     free = lambda s: s in used or paths.effort_dir(root, s).exists()  # noqa: E731
 
-    def make(u, status, basis):
+    for u in units:
         slug = _unique(_slugify(u["name"]), free)
         used.add(slug)
         t = TITLE.match(u["name"])
         title = (t.group(2) if t else u["name"]).strip(" .:-—–") or slug
         taken.update(range(u["start"] + 1, u["end"] + 1))
-        return {"slug": slug, "title": title, "status": status, "status_basis": basis, "waiting_on": "",
-                "plan": [[u["start"] + 1, u["end"]]], "execution": [], "_names": {_norm(title), _norm(u["name"])} - {""}}
-
-    for u in units:
-        if u["finished"]:
-            finished.append(u)
-            continue
-        efforts.append(make(u, "parked" if u["parked"] else "active", u["basis"]))
+        efforts.append({"slug": slug, "title": title, "status": "active", "suggest": u["suggest"],
+                        "status_basis": u["basis"], "waiting_on": "",
+                        "plan": [[u["start"] + 1, u["end"]]], "execution": [],
+                        "_names": {_norm(title), _norm(u["name"])} - {""}})
+    n_units = len(efforts)
     hist = _unique("history", free)
     used.add(hist)   # the active task's effort must not take the history slug
-    exec_where = ""
-    exec_to_history = bool(exec_n)
-    placeholder = False
-    if exec_raw is not None and exec_raw.strip():
+    exec_lines = _text(exec_raw) if exec_raw is not None else []
+    exec_live = any(l.strip() for l in exec_lines)
+    exec_where, placeholder, exec_done = "", False, False
+    if exec_live:
         title, done = _exec_title(exec_raw)
-        if done:
-            exec_where = "its title says it is done"
-        elif title and re.fullmatch(r"<[^<>]*>", title):
-            exec_where, placeholder = "its title is a template placeholder", True
-        else:
-            exec_to_history = False
-            title = title or "Active task from EXECUTION.md"
-            nt = _norm(title)
-            match = next((e for e in efforts if nt and nt in e["_names"]), None)
-            if match is None:
-                fin = next((u for u in finished if nt and nt in {_norm(u["name"]), _norm(
-                    (TITLE.match(u["name"]).group(2) if TITLE.match(u["name"]) else u["name"]).strip(" .:-—–"))}), None)
-                if fin:   # the active task is a unit that looked finished: it is not
-                    finished.remove(fin)
-                    match = make(fin, "active", "the active task in EXECUTION.md")
-                    efforts.append(match)
-            if match:
-                match["execution"] = [[1, exec_n]]
-                match["status"], match["status_basis"] = "active", "the active task in EXECUTION.md"
-                exec_where = f"the effort {match['slug']}"
+        if title and re.fullmatch(r"<[^<>]*>", title):
+            title, placeholder = None, True
+        keys = {_norm(title)} if title else set()
+        if done:   # "<name> - done": match by the name too; a bare done word has no name
+            base = title[:_name_done(title)].strip(" .:,-—–([")
+            keys.add(_norm(base))
+            title = base or None
+        keys -= {""}
+        title = title or "Active task from EXECUTION.md"
+        exec_done = done and not _open_work(exec_lines)
+        match = next((e for e in efforts if keys & e["_names"]), None)
+        if match:
+            both = exec_done and match["suggest"] == "history"
+            if not both:
+                match["suggest"], match["status_basis"] = "", "the active task in EXECUTION.md"
             else:
-                slug = _unique(_slugify(title), free)
-                used.add(slug)
-                efforts.append({"slug": slug, "title": title, "status": "active",
-                                "status_basis": "the active task in EXECUTION.md", "waiting_on": "",
-                                "plan": [], "execution": [[1, exec_n]]})
-                exec_where = f"a new effort, {slug}, with an empty plan"
+                match["status_basis"] = "suggest history: its heading and the title of EXECUTION.md say done"
+            match["execution"] = [[1, exec_n]]
+            exec_where = f"the effort {match['slug']}"
+        else:
+            slug = _unique(_slugify(title), free)
+            used.add(slug)
+            efforts.append({"slug": slug, "title": title, "status": "active",
+                            "suggest": "history" if exec_done else "",
+                            "status_basis": ("suggest history: the title of EXECUTION.md says done, and it holds no open work"
+                                             if exec_done else "the active task in EXECUTION.md"),
+                            "waiting_on": "", "plan": [], "execution": [[1, exec_n]]})
+            exec_where = f"a new effort, {slug}, with an empty plan"
     for e in efforts:
         e.pop("_names", None)
-    finished = [{"name": u["name"], "plan": [u["start"] + 1, u["end"]], "basis": u["basis"]} for u in finished]
+    plan_text = _text(plan_raw)
     history = {"slug": hist, "title": HISTORY_TITLE,
                "plan": _ranges(set(range(1, len(plan_lines) + 1)) - taken),
-               "execution": [[1, exec_n]] if exec_to_history else [], "units": finished}
+               "execution": [] if exec_live or not exec_n else [[1, exec_n]]}
+    history["sections"] = _history_sections(plan_text, history["plan"])
     covered = sum(b - a + 1 for e in efforts for a, b in e["plan"]) + sum(b - a + 1 for a, b in history["plan"])
     if covered != len(plan_lines):
         raise EffortError("internal error: the proposal does not cover every line of PLAN.md once")
-    parked = sum(e["status"] == "parked" for e in efforts)
-    notes = [f"{len(units) - len(finished)} open unit(s) became efforts ({parked} of them parked); "
-             f"{len(finished)} finished unit(s) and the standard sections are listed under history. "
-             "Each effort's status_basis says why it has that status; confirm the statuses."]
-    if not efforts:
-        notes.append("No open unit was found; edit the proposal to name the efforts, or start one with "
+    count = lambda k: sum(e["suggest"] == k for e in efforts[:n_units])  # noqa: E731
+    notes = [f"{n_units} unit(s) became efforts, all active. Suggested: {count('history')} for history, "
+             f"{count('parked')} parked. Nothing was moved for you: each effort's `suggest` and "
+             "status_basis say what the detector saw; to move an effort to history, delete it from `efforts`."]
+    if not n_units:
+        notes.append("No unit was found; edit the proposal to name the efforts, or start one with "
                      "`synapse effort start`.")
+    secs = history["sections"]
+    if secs:
+        opened = [x for x in secs if x["open_work"]]
+        notes.append(f"{len(secs)} line range(s) outside every effort go to history; {len(opened)} of them hold "
+                     "open work" + (": " + ", ".join(f"{x['section']} {x['lines'][0]}-{x['lines'][1]}"
+                                                    for x in opened) if opened else "")
+                     + ". Give a range to an effort by editing the proposal if it is live work.")
     if placeholder:
-        notes.append("EXECUTION.md is listed under history because its title is a template placeholder. If it "
-                     "is live, assign it: move its line range into the `execution` list of the effort it "
-                     "belongs to.")
-    elif exec_where.startswith("its title"):
-        notes.append("EXECUTION.md is listed under history because its title says it is done. If it is "
-                     "the active task, move its line range into that effort's `execution` list.")
+        notes.append(f"The title of EXECUTION.md is a template placeholder; it went to {exec_where}. If it belongs "
+                     "to another effort, move its line range into that effort's `execution` list.")
+    elif exec_done:
+        notes.append(f"The title of EXECUTION.md says it is done; it still went to {exec_where}, status active. "
+                     "Delete that effort if it is finished.")
     elif exec_where:
         notes.append(f"EXECUTION.md is the active task and went to {exec_where}. To give parts of it "
                      "(its `## Resume` among them) to other efforts, move their line ranges between "
                      "the `execution` lists.")
     elif exec_n:
-        notes.append("EXECUTION.md has no text: all of it is listed under history.")
+        notes.append("EXECUTION.md has no text: all of it is listed under history (nothing to hide).")
     return {"version": VERSION, "source": source, "efforts": efforts, "history": history,
             "fact_candidates": facts, "notes": notes}
+
+
+def _history_sections(lines: list[str], ranges: list[list[int]]) -> list[dict]:
+    """One entry per history range that holds a line with content (not blank, not just a
+    heading): its line range, the nearest heading above its first open-work line (else above
+    its first content line), and whether it holds open work."""
+    code = _code_mask(lines)
+    heads = [(i, _plain(l)) for i, l in enumerate(lines) if not code[i] and HEAD.match(l)]
+
+    def section(i):
+        name = next((t for j, t in reversed(heads) if j <= i), "")
+        return name or "(before the first heading)"
+
+    out = []
+    for a, b in ranges:
+        idx = range(a - 1, b)
+        content = [i for i in idx if lines[i].strip() and (code[i] or not HEAD.match(lines[i]))]
+        if not content:
+            continue
+        opened = [i for i in idx if _open_work([lines[i]])]
+        out.append({"lines": [a, b], "section": section((opened or content)[0]), "open_work": bool(opened)})
+    return out
 
 
 def _read(path: Path) -> bytes | None:

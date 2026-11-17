@@ -374,12 +374,17 @@ For an existing large `PLAN.md`, `synapse effort migrate`:
 
 1. **Propose (read-only).** Parses `current/PLAN.md` and
    `current/EXECUTION.md` into units: headings and `Phase` items, each with
-   its line range and whether it looks finished (checked boxes, a done
-   mark). Prints a JSON proposal: one effort per open unit, one closed
-   `history` effort for the finished ones, the constraint lines as Fact
-   candidates, and a hash of each file.
-2. **Confirm.** The session shows the proposal; the user renames, merges
-   and corrects it, and assigns the parts of `EXECUTION.md` (its `## Resume`
+   its line range. Prints a JSON proposal that suggests and never decides:
+   one `active` effort per unit, each with `suggest` (`history`, `parked` or
+   none) and a `status_basis` (done marks and "not started" give a suggestion,
+   open work cancels a history suggestion), `EXECUTION.md` in an effort of its
+   title, one closed `history` effort for the lines outside every effort
+   (listed in `history.sections` with an open-work flag), the constraint
+   lines as Fact candidates, and a hash of each file.
+2. **Confirm.** The session shows the proposal and asks in grouped
+   questions (the history suggestions, the parked ones, the rest, the
+   history sections with open work); the user renames, merges and corrects
+   it (deleting an effort sends its lines to history), and assigns the parts of `EXECUTION.md` (its `## Resume`
    among them) to the effort they belong to.
 3. **Apply.** `synapse effort migrate --apply FILE` refuses when a file's
    hash no longer matches the proposal or a target slug exists. It first
