@@ -34,6 +34,16 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
   `PLAN.md` or `EXECUTION.md` (PowerShell 5 `>`) or an unreadable one is
   refused, not read as garbage or dropped. A note says `NOTES.md` is copied
   whole into the history effort.
+- **Edited proposals drop nothing.** `--apply` now refuses when a non-blank
+  line of `PLAN.md` or `EXECUTION.md` would go to history without an entry in
+  `history.sections` (entries take a `file`, default `PLAN.md`), and the error
+  names each range, its heading and the entry to add. A range key that is
+  present must be a list of `[first, last]` integer pairs inside the file, an
+  unknown key in an effort, the history object or a section entry is refused
+  (a misspelled `Plan` no longer means "no ranges"), and a changed
+  `current/NOTES.md` is refused like `PLAN.md`. An inline
+  ```` ```npm test``` ```` line no longer opens a code fence that hid every
+  later heading. 11 tests added, 4 changed.
 - **Slugs** are cut at a word boundary, not mid-word at 40 characters.
 - **Second run after retiring.** `synapse effort migrate` now says the
   project already uses effort folders, not "no PLAN.md to split". The docs

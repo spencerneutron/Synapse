@@ -93,11 +93,15 @@ question per effort. On a plan of about 18 units this is 3 or 4 questions:
    Fact candidates and ask which are repo-wide constraints. Say that
    `current/NOTES.md` is copied whole into the history effort.
 
-Edit the JSON to the answers. Moving an effort to history means deleting it
-from `efforts`: its lines are then assigned to no effort and fall to
-`history`. Also ask for corrections: rename a slug, merge two efforts, move a
-line range, assign a part of `EXECUTION.md` to the effort it belongs to. Lines
-assigned to no effort go to `history`, so nothing is lost.
+Edit the JSON to the answers. Moving a confirmed effort to history takes two
+edits: delete the effort from `efforts` AND add one `history.sections` entry
+per range it had, `{"file": "PLAN.md", "lines": [first, last], "section":
+<its title>, "open_work": <as it was>}` (`file` is `"EXECUTION.md"` for a
+range of `EXECUTION.md`). Also ask for corrections: rename a slug, merge two
+efforts, move a line range, assign a part of `EXECUTION.md` to the effort it
+belongs to. A range key (`plan`, `execution`) that is present must be a list
+of `[first, last]` pairs; leave out a key to give no ranges. Do not add keys
+the proposal does not use.
 
 ## 3. Apply
 
@@ -105,9 +109,13 @@ assigned to no effort go to `history`, so nothing is lost.
 synapse effort migrate --apply proposal.json
 ```
 
-It refuses when a file changed since the proposal (hash mismatch), a target
-slug already exists, or the proposal is malformed (a bad range, a missing
-hash, a title that is not text). Then fix the JSON, or re-run step 1 and
+It refuses when a file changed since the proposal (hash mismatch, `NOTES.md`
+included), a target slug already exists, the proposal is malformed (a bad or
+mistyped range list, an unknown key, a missing hash, a title that is not
+text), or a non-blank line would go to history without a `history.sections`
+entry. That last error names each range with its file and heading and gives
+the entry to add if the user confirmed it, else the lines belong to an
+effort. Then fix the JSON, or re-run step 1 and
 start over. Before it writes anything, it snapshots `current/` into the
 archive as `<date>-pre-split`. When it succeeds it leaves `current/` as it
 was and records the split in `efforts/.split.json`; step 5 removes that

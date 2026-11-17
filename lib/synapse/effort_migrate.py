@@ -27,7 +27,12 @@ the next heading or effort range; headings count as content) with an `open_work`
 a note names every section (15 at most). So an unedited --apply hides nothing: a unit
 reaches history only when the user deletes its effort from the proposal. `suggest`,
 `status_basis` and `history.sections` are advisory: apply ignores them. A proposal without
-`history.sections` (made by 2.9.0, which could send open work to history) is refused. A
+`history.sections` (made by 2.9.0, which could send open work to history) is refused.
+Apply refuses an edit that would send a non-blank line to history unreported: every such
+line must lie in a `history.sections` entry (`file` PLAN.md by default, or EXECUTION.md), so
+deleting an effort means adding one entry per range it had. A range key that is present
+must be a list of [first, last] integer pairs inside its file, unknown keys are refused, and
+a changed NOTES.md is refused (a proposal without the NOTES.md source key is not checked). A
 PLAN.md or EXECUTION.md that is not UTF-8 (UTF-16 from PowerShell 5) or cannot be read is
 refused, not read as garbage or dropped.
 
@@ -64,7 +69,13 @@ CONTAINERS = ("strategy", "phases", "roadmap", "workstreams")
 FILES = ("PLAN.md", "EXECUTION.md")
 RETIRE = ("PLAN.md", "EXECUTION.md", "NOTES.md", "REPORT.md", "ARTIFACTS.md")
 HISTORY_TITLE = "Finished work before the split"
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# A fence line: up to 3 spaces, optional quote markers and one list marker, then 3+ backticks
+# or tildes. CommonMark: the info string of a backtick fence holds no backtick, so
+# "```npm test``` gates every merge." is text, not a fence.
+FENCE = re.compile(r"^ {0,3}(?:>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$")
+EFFORT_KEYS = {"slug", "title", "status", "suggest", "status_basis", "waiting_on", "plan", "execution"}
+HISTORY_KEYS = {"slug", "title", "plan", "execution", "sections"}
+SECTION_KEYS = {"file", "lines", "section", "open_work"}
 HEAD = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
 BULLET = re.compile(r"^[-*+][ \t]+(?:\[[ xX]\][ \t]+)?\*\*(.+?)\*\*")
 CHECK = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\]")
@@ -232,12 +243,12 @@ def _code_mask(lines: list[str]) -> list[bool]:
     """Per line: whether it is inside (or opens or closes) a fenced code block."""
     code, fence = [], None
     for line in lines:
-        m = FENCE.match(line)
+        m = FENCE.match(line.rstrip("\r\n"))
         if fence:
             code.append(True)
-            if m and set(line.strip()) == {fence[0]} and len(line.strip()) >= len(fence):
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                 fence = None
-        elif m:
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = m.group(1)
             code.append(True)
         else:
@@ -433,6 +444,8 @@ def propose(root, again: bool = False) -> dict:
     plan_lines = plan_raw.splitlines(keepends=True)
     units, facts = parse_plan(_text(plan_raw))
     source = {"PLAN.md": {"sha256": _sha(plan_raw), "lines": len(plan_lines)}}
+    notes_raw = _read(cur / "NOTES.md")
+    source["NOTES.md"] = {"sha256": _sha(notes_raw) if notes_raw is not None else None}
     exec_n = 0
     if exec_raw is not None:
         exec_n = len(exec_raw.splitlines(keepends=True))
@@ -581,15 +594,62 @@ def _read(path: Path, strict: bool = False) -> bytes | None:
 
 def _ranges_of(entry, key, total, where):
     out = []
-    val = entry.get(key) or []
+    if key not in entry:
+        return out
+    val = entry[key]
     if not isinstance(val, list):
-        raise EffortError(f"{where}: {key} must be a list of [first, last] line ranges")
+        raise EffortError(f"{where}: {key} must be a list of [first, last] line ranges, not {val!r}")
     for r in val:
         if (not isinstance(r, (list, tuple)) or len(r) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) for x in r)
                 or not 1 <= r[0] <= r[1] <= total):
             raise EffortError(f"{where}: bad {key} range {r!r} (lines 1-{total})")
         out.append((r[0], r[1]))
     return out
+
+
+def _check_sections(secs, totals) -> list[tuple[str, int, int]]:
+    """history.sections checked: entries with a `file` (default PLAN.md) and a `lines` pair."""
+    if not isinstance(secs, list):
+        raise EffortError("history: sections must be a list")
+    out = []
+    for s in secs:
+        if not isinstance(s, dict):
+            raise EffortError(f"history.sections: {s!r} is not an object")
+        extra = sorted(set(s) - SECTION_KEYS)
+        if extra:
+            raise EffortError(f"history.sections: unknown key(s) {extra} (allowed: {sorted(SECTION_KEYS)})")
+        name = s.get("file", "PLAN.md")
+        if name not in FILES:
+            raise EffortError(f"history.sections: file must be PLAN.md or EXECUTION.md, not {name!r}")
+        r = s.get("lines")
+        if (not isinstance(r, (list, tuple)) or len(r) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) for x in r)
+                or not 1 <= r[0] <= r[1] <= totals[name]):
+            raise EffortError(f"history.sections: bad lines {r!r} for {name} (lines 1-{totals[name]})")
+        out.append((name, r[0], r[1]))
+    return out
+
+
+def _uncovered(raws, rest, secs) -> list[str]:
+    """Messages for non-blank history lines that no history.sections entry covers."""
+    msgs = []
+    for name in FILES:
+        covered = set()
+        for f, a, b in secs:
+            if f == name:
+                covered |= set(range(a, b + 1))
+        lines = _text(raws[name]) if raws[name] is not None else []
+        for ent in _history_sections(lines, [list(r) for r in rest[name]]):
+            a, b = ent["lines"]
+            bad = [n for n in range(a, b + 1) if lines[n - 1].strip() and n not in covered]
+            if not bad:
+                continue
+            for x, y in _ranges(bad):
+                head = ent["section"]
+                msgs.append(f'{name} lines {x}-{y} ("{head}") go to history but are not in history.sections; if the user '
+                            f'confirmed this goes to history, add {{"file": "{name}", "lines": [{x}, {y}], "section": '
+                            f'{json.dumps(head, ensure_ascii=False)}, "open_work": {json.dumps(ent["open_work"])}}} to history.sections, '
+                            "else give the lines to an effort")
+    return msgs
 
 
 def validate(root, prop) -> dict:
@@ -612,6 +672,11 @@ def validate(root, prop) -> dict:
             raise EffortError(f"{name} changed since the proposal; run `synapse effort migrate` again")
         raws[name] = raw
         totals[name] = len(raw.splitlines(keepends=True)) if raw is not None else 0
+    if "NOTES.md" in src:   # 2.9.1 proposals made before this key existed are not checked
+        want = src["NOTES.md"]
+        notes_raw = _read(cur / "NOTES.md")
+        if not isinstance(want, dict) or want.get("sha256") != (_sha(notes_raw) if notes_raw is not None else None):
+            raise EffortError("NOTES.md changed since the proposal; run `synapse effort migrate` again")
     efforts = prop.get("efforts")
     history = prop.get("history")
     if not isinstance(efforts, list) or not isinstance(history, dict):
@@ -619,12 +684,16 @@ def validate(root, prop) -> dict:
     if "sections" not in history:
         raise EffortError("this proposal was made by Synapse 2.9.0, which could send open work to history; "
                           "run `synapse effort migrate` again and confirm the new proposal")
+    secs = _check_sections(history["sections"], totals)
     seen, plan_used, exec_used, out = set(), set(), set(), []
     for e in efforts + [history]:
         is_hist = e is history
         where = f"history" if is_hist else f"effort {e.get('slug')!r}" if isinstance(e, dict) else "an effort"
         if not isinstance(e, dict):
             raise EffortError(f"{where}: not an object")
+        extra = sorted(set(e) - (HISTORY_KEYS if is_hist else EFFORT_KEYS))
+        if extra:
+            raise EffortError(f"{where}: unknown key(s) {extra} (allowed: {sorted(HISTORY_KEYS if is_hist else EFFORT_KEYS)})")
         slug = e.get("slug")
         if not paths.valid_slug(slug):
             raise EffortError(f"{where}: invalid slug {slug!r} (1-40 lower-case letters, digits and dashes)")
@@ -661,6 +730,9 @@ def validate(root, prop) -> dict:
     for key, name, used in (("plan", "PLAN.md", plan_used), ("execution", "EXECUTION.md", exec_used)):
         rest = _ranges(set(range(1, totals[name] + 1)) - used)
         out[-1][key] = sorted(out[-1][key] + [tuple(r) for r in rest])
+    gone = _uncovered(raws, {"PLAN.md": out[-1]["plan"], "EXECUTION.md": out[-1]["execution"]}, secs)
+    if gone:
+        raise EffortError("; ".join(gone))
     return {"efforts": out, "raw": raws}
 
 

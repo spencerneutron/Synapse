@@ -218,6 +218,10 @@ class ApplyTests(MigrateBase):
         {e["slug"]: e for e in prop["efforts"]}["phase-ad-billing-export"]["execution"] = [resume]
         dropped = prop["efforts"][0]["plan"]
         prop["efforts"][0]["plan"] = []          # an edited proposal drops the range
+        prop["history"]["sections"] += [{"file": "PLAN.md", "lines": list(r), "section": "x", "open_work": True}
+                                        for r in dropped]
+        prop["history"]["sections"].append({"file": "EXECUTION.md", "lines": [1, len(EXEC.splitlines())],
+                                            "section": "x", "open_work": True})
         r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
         execm = (paths.effort_dir(self.proj, "phase-ad-billing-export") / "EXECUTION.md").read_bytes()
@@ -1513,7 +1517,9 @@ class SuggestNeverDecideTests(MigrateBase):
         self.put("PLAN.md", _plan("## Kettle descaler rollout \u2014 done\n- [x] a\n\n## Search\n- [ ] y\n"))
         prop = self.propose()
         self.assertEqual([e["suggest"] for e in prop["efforts"]], ["history", ""])
-        prop["efforts"].pop(0)
+        gone = prop["efforts"].pop(0)
+        prop["history"]["sections"].append({"file": "PLAN.md", "lines": gone["plan"][0], "section": gone["title"],
+                                            "open_work": False})
         r = self.apply(prop)
         self.assertEqual(r.returncode, 0, r.stderr)
         text = (paths.effort_dir(self.proj, "history") / "PLAN.md").read_text(encoding="utf-8")
@@ -1636,6 +1642,9 @@ class ReviewFixTests(MigrateBase):
     def test_item2_an_edited_2_9_1_proposal_still_applies(self):
         self.put("PLAN.md", _plan("## Search\n- [ ] y\n\n## Old thing \u2014 done\n- [x] a\n\n## Export\n- [ ] z\n"))
         prop = self.propose()
+        old = [e for e in prop["efforts"] if e["slug"] == "old-thing"][0]
+        prop["history"]["sections"].append({"file": "PLAN.md", "lines": old["plan"][0], "section": old["title"],
+                                            "open_work": False})
         prop["efforts"] = [e for e in prop["efforts"] if e["slug"] != "old-thing"]
         prop["efforts"][0]["plan"] += prop["efforts"][1]["plan"]   # merge Export into Search
         del prop["efforts"][1]
@@ -1705,7 +1714,7 @@ class ReviewFixTests(MigrateBase):
                 effort_migrate.propose(self.proj)
         self.assertIn("EXECUTION.md", str(cm.exception))
         self.assertIn("Permission denied", str(cm.exception))
-        self.assertEqual(effort_migrate.propose(self.proj)["source"].keys(), {"PLAN.md", "EXECUTION.md"})
+        self.assertEqual(effort_migrate.propose(self.proj)["source"].keys(), {"PLAN.md", "EXECUTION.md", "NOTES.md"})
 
     def test_item6_a_note_says_notes_md_is_copied_whole(self):
         self.put("PLAN.md", b"## Search\n- [ ] y\n")
@@ -1713,6 +1722,112 @@ class ReviewFixTests(MigrateBase):
                             for n in self.propose()["notes"]))
         (self.cur / "NOTES.md").unlink()
         self.assertFalse(any("NOTES.md" in n for n in self.propose()["notes"]))
+
+
+class WindowsReportFixTests(MigrateBase):
+    """No line reaches history unreported on the edited path; wrong keys and types are refused;
+    an inline ```...``` is not a fence; NOTES.md is hashed."""
+
+    BODY = "## Search\n- [ ] y\n\n## Old thing \u2014 done\n- [x] a\n\n## Export\n- [ ] z\n"
+
+    def setUp(self):
+        super().setUp()
+        self.put("PLAN.md", _plan(self.BODY))
+        self.put("EXECUTION.md", "# EXECUTION \u2014 Search (2026-10-20)\n\n## Next\n- step\n".encode())
+
+    def refused(self, prop, *needles):
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        for n in needles:
+            self.assertIn(n, r.stderr)
+        self.assertEqual(self.efforts_names(), [])
+        return r
+
+    def old(self, prop):
+        return next(e for e in prop["efforts"] if e["slug"] == "old-thing")
+
+    def test_unedited_proposal_applies(self):
+        self.assertEqual(self.apply(self.propose()).returncode, 0)
+
+    def test_deleted_effort_without_a_sections_entry_is_refused_with_guidance(self):
+        prop = self.propose()
+        a, b = self.old(prop)["plan"][0]
+        prop["efforts"].remove(self.old(prop))
+        self.refused(prop, f'PLAN.md lines {a}-{b - 1} ("Old thing', '"file": "PLAN.md"', f'"lines": [{a}, {b - 1}]',
+                     "history.sections", "give the lines to an effort")
+
+    def test_deleted_effort_with_its_sections_entry_applies(self):
+        prop = self.propose()
+        old = self.old(prop)
+        prop["efforts"].remove(old)
+        prop["history"]["sections"].append({"file": "PLAN.md", "lines": old["plan"][0], "section": old["title"],
+                                            "open_work": False})
+        r = self.apply(prop)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = (paths.effort_dir(self.proj, "history") / "PLAN.md").read_text(encoding="utf-8")
+        self.assertIn("## Old thing", text)
+
+    def test_execution_lines_given_up_need_a_sections_entry_with_file(self):
+        prop = self.propose()
+        search = next(e for e in prop["efforts"] if e["slug"] == "search")
+        n = len(self.cur.joinpath("EXECUTION.md").read_bytes().splitlines())
+        search["execution"] = []
+        self.refused(prop, "EXECUTION.md lines", '"file": "EXECUTION.md"')
+        prop["history"]["sections"].append({"file": "EXECUTION.md", "lines": [1, n], "section": "x", "open_work": True})
+        self.assertEqual(self.apply(prop).returncode, 0)
+
+    def test_section_entries_are_validated(self):
+        for bad in ({"lines": [1, 99], "section": "x"}, {"lines": [3, 2], "section": "x"}, {"lines": "1-2"},
+                    {"lines": [True, 2]}, {"file": "NOTES.md", "lines": [1, 2]}, {"lines": [1, 2], "extra": 1}, "text"):
+            prop = self.propose()
+            prop["history"]["sections"].append(bad)
+            self.refused(prop, "history.sections")
+
+    def test_wrong_key_or_type_for_ranges_is_refused(self):
+        for key, val in (("plan", "Plan"), ("plan", {}), ("plan", ""), ("plan", 0), ("plan", None),
+                         ("execution", "x"), ("execution", {}), ("plan", [[1, 2], "x"])):
+            prop = self.propose()
+            prop["efforts"][0][key] = val
+            self.refused(prop, "'search'", key)
+        prop = self.propose()
+        prop["efforts"][0]["Plan"] = prop["efforts"][0].pop("plan")   # a wrong key is not "no ranges"
+        self.refused(prop, "'search'", "Plan")
+        prop = self.propose()
+        prop["history"]["Execution"] = []
+        self.refused(prop, "history", "Execution")
+
+    def test_an_absent_range_key_means_no_ranges(self):
+        prop = self.propose()
+        gone = prop["efforts"][0].pop("execution")
+        self.assertTrue(gone)
+        prop["history"]["sections"].append({"file": "EXECUTION.md", "lines": gone[0], "section": "x", "open_work": True})
+        self.assertEqual(self.apply(prop).returncode, 0)
+
+    def test_an_inline_triple_backtick_is_not_a_fence(self):
+        self.put("PLAN.md", _plan("## Decision log\n```npm test``` gates every merge.\n## Search\n"
+                                   "Ship the ranker for EU.\n## Export\nCSV files for finance.\n"))
+        self.assertEqual([e["slug"] for e in self.propose()["efforts"][:2]], ["search", "export"])
+
+    def test_real_fences_still_hide_headings(self):
+        lines = ["```", "## Fake", "```", "## Real", "~~~~", "## Also fake", "~~~", "still code", "~~~~", "## After",
+                 "> ```sh", "> ## Quoted fake", "> ```", "- ```", "  ## Listed fake", "  ```", "```js extra", "## Js", "```"]
+        mask = effort_migrate._code_mask(lines)
+        heads = [l for l, c in zip(lines, mask) if l.startswith("## ") and not c]
+        self.assertEqual(heads, ["## Real", "## After"])
+
+    def test_notes_md_changes_are_refused(self):
+        prop = self.propose()
+        self.assertIsNone(self.propose()["source"].get("x"))
+        self.put("NOTES.md", b"# NOTES\n\n- another\n")
+        self.refused(prop, "NOTES.md changed")
+        self.cur.joinpath("NOTES.md").unlink()
+        self.refused(prop, "NOTES.md changed")
+
+    def test_a_proposal_without_the_notes_key_is_not_checked(self):
+        prop = self.propose()
+        del prop["source"]["NOTES.md"]
+        self.put("NOTES.md", b"changed\n")
+        self.assertEqual(self.apply(prop).returncode, 0)
 
 
 if __name__ == "__main__":
