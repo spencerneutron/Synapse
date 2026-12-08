@@ -61,6 +61,9 @@ efforts, all `active`, where 6 were open, 2 parked and the rest finished.
 
 - `synapse` is a Bash command; on Windows, run it from the Bash tool. INSTALL
   names the PowerShell error (`CantActivateDocumentInPipeline`).
+- CI runs `tools/validate-plugin.sh`: Claude Code CLI 2.1.337+ warns about
+  files in `bin/`, and the script allows that one warning under `--strict`.
+  Any other warning or error still fails.
 
 ## 2.9.0 — 2026-11-16 — Effort folders
 

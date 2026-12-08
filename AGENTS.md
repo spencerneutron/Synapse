@@ -61,8 +61,12 @@ python3 tools/build_context.py --check
 ```
 
 ```bash
-claude plugin validate . --strict
+tools/validate-plugin.sh
 ```
+
+This runs `claude plugin validate . --strict` and allows one known warning (CLI
+2.1.337+ warns about files in `bin/`). Moving `bin/synapse` is planned; the
+exception goes when it moves.
 
 Try the plugin without installing it: `claude --plugin-dir .`.
 
