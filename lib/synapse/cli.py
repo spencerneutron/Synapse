@@ -4,7 +4,7 @@ synapse — command-line entry point for the Synapse plugin.
 
   synapse where [--project P] [--json]   where data resolves for this folder
   synapse setup [--autocompact N]        provision ~/.claude/synapse; N sets Claude Code's auto-compact window
-  synapse doctor [--json] [--project-dir D]  read-only health and conflict report
+  synapse doctor [--json] [--project-dir D]  health and conflict report (changes nothing but launcher-cache)
   synapse archive [--project P] [--effort S]  archive .claude-work/current into the store
   synapse archive --auto --hook          SessionEnd: archive at exit, /clear, /resume; no model call
   synapse recall "<query>" [...]         semantic search over the active store

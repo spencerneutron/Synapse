@@ -5,7 +5,7 @@ project. It writes only to its own folders, and it never changes an existing
 setup: where it overlaps one, it reports the overlap and the user decides.
 
 **For a Claude Code agent installing this for a user:** follow the steps in
-order. Steps 1 and 5 are read-only. Ask the user before step 2 and wherever
+order. Steps 1 and 5 change nothing (but for the launcher cache, below). Ask the user before step 2 and wherever
 this page says *ask*. Never fix a conflict on the user's behalf during
 install.
 
@@ -17,7 +17,7 @@ install.
 |------|-------|-------|
 | Claude Code 2.1.292+ (one-step CLI install) | `claude --version` | 2.1.275+ supports the one-step in-session `/plugin install`; older versions use the two-step install in step 2 |
 | bash | `bash --version` | macOS and Linux have it; on Windows, Claude Code uses Git Bash. `synapse` is a Bash command: run it from the Bash tool, not the PowerShell tool or `cmd` |
-| Python 3.11+ | `python3 --version` (Windows: `python --version`) | Synapse picks the first 3.11+ it finds |
+| Python 3.11+ | `python3 --version` (Windows: `python --version`) | Synapse picks the first 3.11+ it finds and remembers it for a day; `synapse doctor` and `synapse setup` look again |
 | Ollama + `nomic-embed-text` | `ollama list` | Needed for recall and extraction |
 | Obsidian with its CLI on `PATH` (Obsidian mode only) | `obsidian --help` | Folder mode (`notes = "folder"`) needs nothing |
 | Network access to GitHub | `git ls-remote https://github.com/spencerneutron/Synapse` | The repo is public; installs and updates fetch it from GitHub |
@@ -140,7 +140,9 @@ what is missing) and `next: synapse doctor`.
 
 ## 5. Verify (`/synapse:doctor`, read-only)
 
-Run `/synapse:doctor`, or `synapse doctor`. It ends with a summary such as
+Run `/synapse:doctor`, or `synapse doctor`. Doctor changes nothing except
+`launcher-cache` in the Synapse home, which it refreshes and its hook-start
+timing may rewrite. It ends with a summary such as
 `summary: 8 ok, 1 info, 0 warn, 0 error`. Since 2.7 it also reports
 `autocompact-window` (the window, where Claude Code compacts for it, and where
 Synapse's gate and checkpoint marks land), `pretooluse-hooks` and
@@ -357,7 +359,7 @@ background sync off.
 |----------|------|------------|
 | `~/.claude/plugins/` | The plugin itself | Claude Code's installer |
 | `~/.claude/settings.json` | `enabledPlugins`, `extraKnownMarketplaces` entries | Claude Code's installer |
-| `~/.claude/synapse/` | Config, stores (archives + `vectors.db`), venv, `state/` (which hints a session has seen, pruned after 7 days; the nudge hook's call counters, one small file per session, pruned after a day; each team's last sync), `shared/<team>/` (a git team's clone and every team's index) | `synapse setup`, `archive`, `extract`, `migrate`, `shared`, the hooks |
+| `~/.claude/synapse/` | Config, stores (archives + `vectors.db`), venv, `state/` (which hints a session has seen, pruned after 7 days; the nudge hook's call counters, one small file per session, pruned after a day; each team's last sync), `shared/<team>/` (a git team's clone and every team's index), `launcher-cache` (the Python interpreter the hooks start, so a hook does not search for one each time; any `synapse` command and every hook can write it, doctor included) | `synapse setup`, `archive`, `extract`, `migrate`, `shared`, the hooks |
 | A folder team's synced folder | `Decisions/`, `Patterns/`, `Facts/`, `Retracted/`, `.synapse-team.toml` | `synapse shared init`, `/synapse:share`, `synapse shared retract` |
 | `<project>/.claude-work/current/` | `PLAN.md`, `EXECUTION.md` (a project that already has them, or when `synapse` cannot run) | The agent, during structured work |
 | `<project>/.claude-work/efforts/<slug>/` | `effort.json`, `PLAN.md`, `EXECUTION.md`, `NOTES.md` (the default for new planning) | `synapse effort`, and the agent during structured work |
@@ -412,6 +414,7 @@ too.
 | Rules do not load in a new session | Plugin disabled, `disableAllHooks`, or managed hooks only | `claude plugin list`; `/synapse:doctor` |
 | `synapse: no Python 3.11+ found` | No suitable interpreter on `PATH` | macOS: `brew install python`; Windows: python.org installer, not the Microsoft Store |
 | `CantActivateDocumentInPipeline` from `synapse` (Windows) | `synapse` was run from PowerShell; `bin/synapse` is a Bash script with no extension, so PowerShell treats it as a document | Run it from the Bash tool (Git Bash) |
+| Hooks are slow or time out, mostly on Windows | Every hook starts bash and Python; antivirus scanning and a loaded machine make each start slow | `synapse doctor` (the `hook-launch` row) shows the time per start. Exclude the Python and bash programs from real-time scanning, and install Python from python.org instead of the Microsoft Store |
 | `error: DB not found` from recall | Setup has not run for this store | `/synapse:setup` |
 | `cannot reach Ollama` | Ollama is not running | `ollama serve` |
 | A team's notes never arrive | The background sync fails (credentials, network) | `synapse shared sync <team>` shows the git error; `/synapse:doctor` lists each team |

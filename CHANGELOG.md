@@ -1,5 +1,63 @@
 # Changelog
 
+## 2.10.1 — 2026-12-08 — The hook launcher remembers its Python
+
+No store schema change. Addresses issue #36: on a loaded Windows machine
+every hook paid for three process starts (Git Bash, a Python started only to
+check its version, then the Python that does the work; four where the script
+path arrives in POSIX form and `cygpath` converts it) at 0.35 to 1 s each,
+and the Stop gate hit its 10 s timeout although its own work takes about
+40 ms. This release removes the version check start and remembers the
+`cygpath` result. The gain on Windows is expected from the process count and
+is not measured there yet (see "Measured, and not"). Update with
+`claude plugin update synapse@synapse` and start new sessions.
+
+### Fixed
+
+- **The launcher remembers its interpreter.** `lib/py.sh` writes the Python
+  it found to `launcher-cache` in the Synapse home and starts it directly on
+  later launches, with no version check process. It searches again when the
+  remembered file is gone, is not executable, has changed, points somewhere
+  else, is too old for the version a hook needs, after one day, or when the
+  start itself fails; `synapse doctor` and `synapse setup` always search
+  again. On Windows it also remembers the `cygpath` result per script. An
+  optional hook with no Python at all still exits silently and nothing is
+  remembered. `SYNAPSE_PY_CACHE=0` turns the memory off, and
+  `SYNAPSE_PY_DEBUG=1` prints `hit` or `miss` on stderr. The file is not
+  created when the Synapse home does not exist yet. Known limit: a Python
+  replaced in place by an older one, with an old file date, can be started
+  for up to a day; `synapse doctor` clears it.
+- **A Microsoft Store alias no longer wins on Windows.** The launcher tries
+  `python`, then `py -3`, then `python3`, looks at every match on PATH, and
+  tries anything under a `WindowsApps` folder last.
+- **Stop gate timeout: 15 s (was 10 s).** The margin is for a launch that has
+  to search again. The other Stop hook already has 15 s and the two run in
+  parallel, so the longest wait at the end of a turn does not grow.
+
+### Added
+
+- **`synapse doctor` rows for hook starts.** `hook-launch` times the launcher
+  starting a Python that does nothing against a bare bash start (median of
+  three) and warns at 1 s; on Windows the fix it names is an antivirus
+  exclusion for the Python and bash programs. `launcher` reports a memory
+  that is off or names a missing file. `python-alias` (Windows) reports a
+  `WindowsApps` Python on PATH. Doctor writes one file: its own start
+  and its launcher runs can write `launcher-cache`.
+
+### Measured, and not
+
+- On a Mac laptop (macOS, bash 3.2): a hook start took a median of 33 ms
+  before and takes 20 ms from the memory, 38 ms when it has to search. The
+  process count there is unchanged at three, because bash 3.2 has no builtin
+  clock and starts `date` instead of the version check.
+- Git Bash was simulated on that Mac (a fake `cygpath`, a fake `WindowsApps`
+  alias first on PATH): six process starts before (the alias counted with
+  the Python it starts), three after, and the alias is never started. Git
+  Bash ships a newer bash with a builtin clock, which should make it two
+  (bash and Python); that comes from reading the code.
+- Nothing was run on a real Windows machine, on Linux, or on bash 4.2 or
+  newer. The Windows gain is expected from the process count, not measured.
+
 ## 2.10.0 — 2026-12-08 — Role agents hand off mechanical work
 
 No store schema change. The reviewer and the implementer gain the Agent tool

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-doctor.py — read-only health and conflict report for a Synapse install.
+doctor.py — health and conflict report for a Synapse install (read-only except the launcher's own `launcher-cache`).
 
   synapse doctor [--json] [--project-dir DIR]
 
@@ -9,7 +9,7 @@ resolves, and the conflicts INSTALL.md lists: same-named skills, competing
 always-on rules, other Stop, PreCompact, PreToolUse, PostToolUse and SessionEnd hooks, the
 auto-compact window (and where Synapse's marks land for it), an output style,
 hooks disabled by settings, an old V1/v1.5 install, an unignored
-.claude-work/, and the project's effort folders. It changes nothing. Exit code 1 when any check is an error.
+.claude-work/, and the project's effort folders. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
 """
 
 import argparse
@@ -221,6 +221,195 @@ def check_runtime(rep: Report, r: paths.Resolved) -> None:
     elif vaults:
         rep.add("warn", "vault", f"no Obsidian vault named {r.vault!r} (have: {', '.join(sorted(vaults))})",
                 f"create it, or set vault under [stores.{r.store}] in {tilde(paths.config_path())}")
+
+
+LAUNCH_WARN_MS = 1000   # a launcher start this slow leaves little of most hooks' 10 s timeout
+LAUNCH_FIX_WINDOWS = ("exclude the Python and bash programs from antivirus real-time scanning (Windows "
+                      "Security > Virus & threat protection > Exclusions, type Process), or ask the IT "
+                      "team, and reduce the load on the machine")
+LAUNCH_FIX_OTHER = "this machine is slow to start processes; reduce its load"
+
+
+def _is_windowsapps(p: str) -> bool:
+    return "windowsapps" in p.replace("\\", "/").lower().split("/")
+
+
+def _find_bash(which=shutil.which, windows: bool = False) -> str | None:
+    """bash as Claude Code runs it: on Windows skip System32's and WindowsApps' WSL launchers, use Git's."""
+    found = which("bash")
+    if not windows:
+        return found
+    if found and not (_is_windowsapps(found) or "system32" in found.replace("\\", "/").lower().split("/")):
+        return found
+    git = which("git")
+    cands = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"]
+    if git:
+        cands.insert(0, Path(git).resolve().parent.parent / "bin" / "bash.exe")
+    return next((str(c) for c in cands if c.exists()), None)
+
+
+def _run_bounded(cmd: list[str], env: dict | None, timeout: float) -> tuple[int, str]:
+    """(exit code, stderr) of cmd, which has no stdin. A run over `timeout` seconds is
+    killed and raises subprocess.TimeoutExpired; a grandchild that keeps the pipes open
+    cannot hold doctor longer (on Windows `run` would wait for it, so the tree is killed)."""
+    nt = os.name == "nt"
+    extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if nt else {}
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=env, **extra)
+    try:
+        _, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if nt:
+            # By full path: Windows looks in the current folder before System32.
+            taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                                    "System32", "taskkill.exe")
+            try:
+                subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            except Exception:
+                pass
+            try:
+                proc.kill()  # in case taskkill is missing or slow
+            except Exception:
+                pass
+            try:
+                proc.communicate(timeout=2)
+            except Exception:
+                pass  # a survivor still holds the pipes: closing them here would block
+        else:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+        raise
+    return proc.returncode, err.decode("utf-8", "replace")
+
+
+def _median_ms(cmd: list[str], runs: int = 3, env: dict | None = None,
+               timeout: float = 10) -> tuple[float, str]:
+    """Median wall-clock ms of `runs` runs, and stderr of the last run. A run slower
+    than `timeout` (most hooks' own is 10 s) raises subprocess.TimeoutExpired at once."""
+    times, err = [], ""
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        code, err = _run_bounded(cmd, env, timeout)
+        times.append((time.perf_counter() - t0) * 1000)
+        if code != 0:
+            raise RuntimeError(f"exit {code}: {' '.join(err.split())[:200]}")
+    return sorted(times)[len(times) // 2], err
+
+
+def _measure_launch(bash: str, timeout: float = 10) -> tuple[float, float, bool | None]:
+    """Median ms of the launcher starting a Python that does nothing and of a bare
+    `bash -c true`, and whether the last launcher run was a cache hit (None when the
+    launcher did not say)."""
+    root = Path(__file__).resolve().parent.parent.parent
+    base, _ = _median_ms([bash, "-c", "true"], timeout=timeout)
+    launcher, err = _median_ms([bash, str(root / "lib" / "py.sh"), str(root / "lib" / "synapse" / "noop.py")],
+                               env={**os.environ, "SYNAPSE_PY_DEBUG": "1"}, timeout=timeout)
+    # A remembered interpreter that cannot run prints "hit" and then "miss".
+    hit = False if "synapse-py: miss" in err else True if "synapse-py: hit" in err else None
+    return launcher, base, hit
+
+
+def _read_launcher_cache() -> tuple[str, str] | None:
+    """(version, interpreter) of the last py1 line of the launcher cache, as the launcher
+    reads it (it needs the interpreter and its real path), or None."""
+    try:
+        f = paths.home() / "launcher-cache"
+        if f.is_symlink():   # the launcher ignores a symlinked cache
+            return None
+        text = f.read_text(encoding="utf-8")
+    except (Exception, SystemExit):   # unreadable, or a home that cannot be expanded
+        return None
+    last = None
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if fields[0] == "py1":
+            last = fields
+    if last and len(last) >= 5 and last[3] and last[4]:
+        return last[1], last[3]
+    return None
+
+
+def check_launch(rep: Report, *, windows: bool | None = None, which=shutil.which, measure=None) -> None:
+    """Time a hook start (bash + py.sh + Python) and report the launcher cache.
+
+    `measure(bash)` returns (launcher ms, bare bash ms[, cache hit True/False/None]); tests
+    inject it. The launcher may rewrite launcher-cache in the Synapse home; nothing else is written."""
+    win = os.name == "nt" if windows is None else windows
+    measure = measure or _measure_launch
+    slow_fix = LAUNCH_FIX_WINDOWS if win else LAUNCH_FIX_OTHER
+
+    times = None
+    try:
+        bash = _find_bash(which, win)
+    except Exception:  # a failing PATH lookup must not break doctor
+        bash = None
+    if not bash:
+        rep.add("warn", "hook-launch", "bash was not found, so hook start time was not measured",
+                "hooks run through bash; install Git for Windows (Git Bash) or put bash on PATH")
+    else:
+        try:
+            times = measure(bash)
+            if not times:
+                raise RuntimeError("no timing returned")
+        except Exception as e:  # timing must never break doctor
+            times = None
+            if isinstance(e, subprocess.TimeoutExpired):
+                rep.add("warn", "hook-launch", "could not time a hook start: timed out", slow_fix)
+            else:
+                rep.add("warn", "hook-launch", f"could not time a hook start: {str(e) or type(e).__name__}",
+                        "run synapse setup, or install Python 3.11+ (python.org on Windows), then run "
+                        "synapse doctor again")
+
+    # Read the cache after the timing run, which may have rewritten it.
+    cache = _read_launcher_cache()
+    hit = times[2] if times and len(times) > 2 else None
+    state = ""
+    if os.environ.get("SYNAPSE_PY_CACHE") == "0":
+        rep.add("info", "launcher", "SYNAPSE_PY_CACHE=0: the launcher cache is off, so every hook "
+                "searches for Python")
+    elif hit is False:
+        rep.add("warn", "launcher", "the launcher searched for Python on every start, so each hook pays "
+                "an extra interpreter start",
+                "the launcher could not use its cache: the Synapse home may be missing, read-only, or "
+                "one the launcher cannot resolve (for example ~user); fix that, then run synapse doctor again")
+    elif cache is None and hit:
+        state = "; hooks start with no search"
+    elif cache is None:
+        rep.add("warn", "launcher", "the launcher cache (launcher-cache in the Synapse home) is missing "
+                "or unreadable, so every hook pays an extra interpreter start",
+                "check that the Synapse home exists and is writable, then run synapse doctor again")
+    elif _is_windowsapps(cache[1]):
+        rep.add("warn", "launcher", f"hooks start {tilde(cache[1])}, a WindowsApps alias that starts slowly",
+                "install Python from python.org, then run synapse doctor")
+    elif hit is not True and not (win and cache[1].startswith("/")) and not Path(cache[1]).is_file():
+        # (a Git Bash path such as /c/... is one a Windows Python cannot check)
+        rep.add("warn", "launcher", f"the launcher cache names {tilde(cache[1])}, which does not exist",
+                "run synapse doctor again; the launcher looks for Python and rewrites the entry")
+    else:
+        state = f"; hooks start {tilde(cache[1])} (Python {cache[0]}) with no search"
+
+    if times:
+        launcher, base = times[0], times[1]
+        detail = f"{launcher:.0f} ms per hook start (bash {base:.0f} ms; median of 3 runs){state}"
+        if launcher >= LAUNCH_WARN_MS:
+            rep.add("warn", "hook-launch", detail + "; most hooks have a 10 s timeout, and a slow start "
+                    "uses part of it", slow_fix)
+        else:
+            rep.add("ok", "hook-launch", detail)
+
+    if win:
+        for name in ("python3", "python"):
+            try:
+                found = which(name)
+            except Exception:  # a failing PATH lookup must not break doctor
+                found = None
+            if found and _is_windowsapps(found):
+                rep.add("info", "python-alias", f"{name} on PATH is a WindowsApps alias ({tilde(found)}); "
+                        "Synapse tries it last and prefers a real install")
+                break
 
 
 # ---------- Conflicts ----------
@@ -646,6 +835,7 @@ def run(project_dir: Path) -> Report:
         rep.add("error", "config", str(e))
         return rep
     check_runtime(rep, r)
+    check_launch(rep)
     check_teams(rep, r)
     check_skills(rep, project_dir)
     check_rules(rep, project_dir)
@@ -668,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(rep.items, indent=2))
     else:
-        print("Synapse doctor (read-only)")
+        print("Synapse doctor (read-only except the launcher's cache)")
         for i in rep.items:
             print(f"  {i['level']:<6} {i['check']:<13} {i['detail']}")
             if i["fix"]:

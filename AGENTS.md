@@ -25,6 +25,9 @@ Synapse gives every session are in `instructions/`, not here.
   characters (Claude Code's SessionStart cap); keep `core.md` under 9,500.
 - **Locations:** only `lib/synapse/paths.py` decides where data lives. Store
   paths in the DB stay relative (`archive/<project>/…`, `vault/<Folder>/…`).
+  One mirror exists: `lib/py.sh` runs before any Python, so it finds the
+  Synapse home in bash to read `launcher-cache`. A change to `paths.home()`
+  changes it too; `tests/test_py_launcher.py` checks that the two agree.
 - **Agents:** sub-agents never see `instructions/`; put the rules a role needs
   in its body. Allowlist tools with a Bash fallback for search (some Claude
   Code builds ship no Grep/Glob). Plugin agents ignore `permissionMode`,

@@ -9,7 +9,9 @@ allowed-tools: Bash(synapse doctor *), Bash(synapse where *)
 ## Purpose
 
 Tell the user exactly how Synapse sits next to their existing setup, without
-changing anything. Synapse never edits files it does not own; this skill turns
+changing anything. The one exception: starting doctor refreshes `launcher-cache`
+in the Synapse home, and its hook-start timing may rewrite that file too.
+Synapse never edits files it does not own; this skill turns
 each conflict into a finding and a recommendation the user decides on.
 
 ---
@@ -47,6 +49,9 @@ each conflict into a finding and a recommendation the user decides on.
 | old-install | `kb/scripts`, `.claude-work/archive`, `.claude-work/kb` in the project and parents | A V1/v1.5 memory system running beside the plugin |
 | gitignore | the project's git repo | `.claude-work/` working files (`current/` and `efforts/`) would be committed |
 | efforts | the project's `.claude-work/efforts/` (and a long `current/PLAN.md` when there is none) | A folder with no readable `effort.json`, a stale `.closing` claim, a closed effort's folder left in place; info when `current/PLAN.md` is long enough to split |
+| hook-launch | Median of three runs of `bash -c true` and of the launcher starting a Python that does nothing (`bash lib/py.sh` on a no-op script), so the number is the launch cost before Synapse's own code; the last run says whether the launcher cache was hit | Most hooks have a 10 s timeout; warn at 1 s or more per start (on Windows, usually antivirus scanning each process). Names the interpreter hooks start |
+| launcher | Whether the launcher used its cache (`launcher-cache` in the Synapse home), `SYNAPSE_PY_CACHE` | Info when `SYNAPSE_PY_CACHE=0`; warn when the launcher searched for Python on a timed start (home missing, read-only, or unresolvable), the file is missing, or the interpreter is missing or a slow `WindowsApps` alias: each hook then pays an extra interpreter start |
+| python-alias | Windows only: `python3` / `python` on PATH under a `WindowsApps` folder | Info: Synapse tries such an alias last and prefers a real install |
 | python, venv, vectors, ollama, obsidian, vault, vault_path, notes | Python, venv, `vectors.db` and its schema version, Ollama, `obsidian` CLI, the vault (only the active mode's checks) | Memory features degrade without them; an old schema needs `synapse setup` |
 | triggers | `[recall]` and `[extract]` in `config.toml` | Whether automatic recall hints and the pending-extraction reminder are on, and the hint threshold |
 | pending | `<store>/archive/<project>/` without a `.processed` marker | Archived sessions recall cannot find until they are extracted |
