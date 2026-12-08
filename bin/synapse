@@ -3,4 +3,9 @@
 # Bash tool's PATH, so skills can run `synapse <command>` from any folder.
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# doctor and setup look the interpreter up again instead of trusting the one
+# lib/py.sh remembered, so they still start after that one has broken.
+case "${1:-}" in
+    doctor|setup) exec bash "$ROOT/lib/py.sh" --refresh "$ROOT/lib/synapse/cli.py" "$@" ;;
+esac
 exec bash "$ROOT/lib/py.sh" "$ROOT/lib/synapse/cli.py" "$@"

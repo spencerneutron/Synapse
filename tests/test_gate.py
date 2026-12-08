@@ -299,7 +299,8 @@ class SpawnGuardTests(GateBase):
         self.assertEqual((state / "nudge-s1.helpers-abc").stat().st_size, 1)
         inside = {f for f in state.iterdir()}
         outside = [f for f in self.dir.rglob("*") if f.is_file() and f.parent != state
-                   and f.name not in ("config.toml", "t.jsonl")]
+                   and f.name not in ("config.toml", "t.jsonl")
+                   and f != self.home / "launcher-cache"]   # the hook launcher's own cache (lib/py.sh)
         self.assertEqual(outside, [])
         self.assertEqual(len(inside), 3)
         self.assertFalse((self.dir / "x").exists())
