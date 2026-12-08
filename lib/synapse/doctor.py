@@ -409,18 +409,32 @@ def check_subagent_models(rep: Report, project_dir: Path) -> None:
         env = read_json(path, Report()).get("env") or {}
         if isinstance(env, dict):
             sources.append((tilde(path), env))
+    # Claude Code exports a settings file's env block into the process environment, so one
+    # setting shows up as several sources; report each condition once, naming every source.
+    forcing, setting = [], []
     for where, env in sources:
         model = env.get("CLAUDE_CODE_SUBAGENT_MODEL")
-        forced = str(env.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "")).strip().lower() in {"1", "true", "yes", "on"}
-        if forced:
+        if str(env.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "")).strip().lower() in {"1", "true", "yes", "on"}:
+            forcing.append((where, model))
+        if model:
+            setting.append((where, model))
+    if forcing:
+        names = ", ".join(w for w, _ in forcing)
+        models = {m for _, m in setting}
+        if len(models) > 1:   # sources disagree: list each with its model, so none is dropped
+            runs_on = ("one of the CLAUDE_CODE_SUBAGENT_MODEL values (set in: "
+                       + ", ".join(f"{w} ({m})" for w, m in setting) + ")")
+        else:
+            model = next((m for _, m in forcing if m), None) or (setting[0][1] if setting else None)
             runs_on = f"CLAUDE_CODE_SUBAGENT_MODEL={model}" if model else "the main conversation's model"
-            rep.add("warn", "agent-models", f"{where} forces sub-agent models "
-                    f"(CLAUDE_CODE_SUBAGENT_MODEL_FORCE); every sub-agent runs on {runs_on}, "
-                    "so Synapse's role models are ignored",
-                    "unset it to let synapse:implementer/verifier/researcher/scout use their own models")
-        elif model:
-            rep.add("info", "agent-models", f"{where} sets CLAUDE_CODE_SUBAGENT_MODEL={model}",
-                    "it applies only to agents without their own model; Synapse's roles set theirs")
+        rep.add("warn", "agent-models", f"{names} forces sub-agent models "
+                f"(CLAUDE_CODE_SUBAGENT_MODEL_FORCE); every sub-agent runs on {runs_on}, "
+                "so Synapse's role models are ignored",
+                "unset it to let synapse:implementer/verifier/researcher/scout use their own models")
+    elif setting:
+        names = ", ".join(f"{w} ({m})" for w, m in setting)
+        rep.add("info", "agent-models", f"CLAUDE_CODE_SUBAGENT_MODEL is set in {names}",
+                "it applies only to agents without their own model; Synapse's roles set theirs")
 
 
 def check_old_installs(rep: Report, project_dir: Path, r: paths.Resolved) -> None:

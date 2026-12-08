@@ -144,7 +144,7 @@ class ArchiveAutoTests(unittest.TestCase):
         self.assertIn("<!-- archived: 2020-01-01-0000 -->", (self.cur / "ARTIFACTS.md").read_text())
         self.publish(("b2", "B"))
         self.hook()
-        auto = [n for n in self.files() if n.startswith("ARTIFACTS_") and "2020" not in n]
+        auto = [n for n in self.files() if n.startswith("ARTIFACTS_") and "2020-01-01-0000" not in n]
         self.assertEqual(len(auto), 1)
         self.assertEqual(self.art(auto[0]), "- [B](https://claude.ai/artifact/b2)\n")
 
@@ -160,7 +160,7 @@ class ArchiveAutoTests(unittest.TestCase):
         self.manual("2020-01-01-0000")
         self.publish(("a1", "A again"))
         self.hook()
-        auto = [n for n in self.files() if n.startswith("ARTIFACTS_") and "2020" not in n]
+        auto = [n for n in self.files() if n.startswith("ARTIFACTS_") and "2020-01-01-0000" not in n]
         self.assertEqual(self.art(auto[0]), "- [A again](https://claude.ai/artifact/a1)\n")
 
     def test_segments_reused_id_merges(self):

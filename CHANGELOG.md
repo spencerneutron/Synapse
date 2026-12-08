@@ -1,5 +1,70 @@
 # Changelog
 
+## 2.9.1 — 2026-11-16 — Fixes from the first large migration
+
+No store schema change. The `synapse effort migrate` proposal keeps version 1;
+a 2.9.0 proposal is refused (see Fixed). Found by one field run on Windows that split a
+653-line `PLAN.md` and a 127-line `EXECUTION.md`: the proposal opened 18
+efforts, all `active`, where 6 were open, 2 parked and the rest finished.
+
+### Fixed
+
+- **The proposal suggests; the user decides.** Every unit becomes an effort
+  with status `active`. The detector never parks a unit or sends one to
+  history: each effort carries `suggest` (`history`, `parked` or none) and a
+  `status_basis` with the reason (explicit marks, `<name> — done`, a bare
+  `Status: done`, all boxes checked and "not started" give a suggestion, as do
+  weaker hints; open work in any form cancels a history suggestion). An
+  unedited `--apply` hides nothing. The migrate skill asks about the
+  suggestions in grouped questions (3-4 on an 18-unit plan).
+- **The active task.** `EXECUTION.md` always goes to an effort: the one of its
+  title, else a new effort with an empty `plan`, also when its title says done
+  or is a placeholder. A blank one goes to history.
+- **Content outside every effort is listed.** `history.sections` names each
+  run of such lines that holds text, with its section and whether it holds
+  open work, and a note counts them. A heading is a standard or container
+  section (Purpose, Progress, Phases ...) only when its text equals the name,
+  so "Progress bar component" is a unit.
+- **Review fixes to the proposal.** `history.sections` has one entry per
+  section, headings included, so a heading-only run with open work is no
+  longer unlisted; a note names every section (15 at most); content under a
+  Backlog or container heading counts as open work, and 13 more open words
+  were added. The migrate skill shows every section, not only the open ones.
+  A proposal without `history.sections` (made by 2.9.0) is refused. A UTF-16
+  `PLAN.md` or `EXECUTION.md` (PowerShell 5 `>`) or an unreadable one is
+  refused, not read as garbage or dropped. A note says `NOTES.md` is copied
+  whole into the history effort.
+- **Edited proposals drop nothing.** `--apply` now refuses when a non-blank
+  line of `PLAN.md` or `EXECUTION.md` would go to history without an entry in
+  `history.sections` (entries take a `file`, default `PLAN.md`), and the error
+  names each range, its heading and the entry to add. A range key that is
+  present must be a list of `[first, last]` integer pairs inside the file, an
+  unknown key in an effort, the history object or a section entry is refused
+  (a misspelled `Plan` no longer means "no ranges"), and a changed
+  `current/NOTES.md` is refused like `PLAN.md`. An inline
+  ```` ```npm test``` ```` line no longer opens a code fence that hid every
+  later heading. A `history.sections` entry that covers a line an effort
+  keeps, a `version` of `true` or `1.0`, and lines of only NBSP or U+3000
+  (listed as text, not blank) are handled alike. 17 tests added, 5 changed.
+- **Slugs** are cut at a word boundary, not mid-word at 40 characters.
+- **Second run after retiring.** `synapse effort migrate` now says the
+  project already uses effort folders, not "no PLAN.md to split". The docs
+  now say `--retire-current` removes `efforts/.split.json` on purpose.
+- **Closed folder names.** Retired `current/` files go to
+  `efforts/_closed/<snapshot id>-current/`, so the history effort keeps
+  `_closed/<snapshot id>/` instead of `<snapshot id>-2`. Folders from 2.9.0
+  keep their names.
+- **Doctor** reports `agent-models` once, naming every place that sets it
+  (a settings file's `env` also shows in the environment).
+
+### Docs
+
+- `synapse` is a Bash command; on Windows, run it from the Bash tool. INSTALL
+  names the PowerShell error (`CantActivateDocumentInPipeline`).
+- CI runs `tools/validate-plugin.sh`: Claude Code CLI 2.1.337+ warns about
+  files in `bin/`, and the script allows that one warning under `--strict`.
+  Any other warning or error still fails.
+
 ## 2.9.0 — 2026-11-16 — Effort folders
 
 No store schema change. A project with existing `.claude-work/current/` files
