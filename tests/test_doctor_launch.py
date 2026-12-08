@@ -297,6 +297,11 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(Path(got).resolve(), (git / "bin" / "bash.exe").resolve())
             # without Git, the WSL launcher is not returned
             self.assertIsNone(doctor._find_bash({"bash": system32}.get, True))
+            # the WSL alias under WindowsApps (Windows 11) is refused the same way
+            alias = r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\bash.exe"
+            got = doctor._find_bash({"bash": alias, "git": str(git / "cmd" / "git.exe")}.get, True)
+            self.assertEqual(Path(got).resolve(), (git / "bin" / "bash.exe").resolve())
+            self.assertIsNone(doctor._find_bash({"bash": alias}.get, True))
             # a bash that is not in System32 is used as found
             other = r"C:\Program Files\Git\usr\bin\bash.exe"
             self.assertEqual(doctor._find_bash({"bash": other}.get, True), other)
@@ -343,6 +348,28 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual([i["level"] for i in items], ["ok"], items)
         self.assertIn("hooks start with no search", items[0]["detail"])
         self.assertNotIn("Python 3", items[0]["detail"])
+
+
+class RunTests(unittest.TestCase):
+    def test_run_reports_a_hook_launch_row(self):
+        # Every other check reads the user's Claude Code folders, so each is replaced by a
+        # no-op; paths.resolve and check_launch run for real against a throwaway home.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = {k: v for k, v in os.environ.items() if k not in ("SYNAPSE_PY_CACHE", "SYNAPSE_PY_DEBUG")}
+            env["SYNAPSE_HOME"] = str(tmp / "home")
+            (tmp / "home").mkdir()
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(doctor, "_find_bash", lambda *a, **k: "/usr/bin/bash"), \
+                    mock.patch.object(doctor, "_measure_launch", FAST):
+                for name in ("check_runtime", "check_teams", "check_skills", "check_rules",
+                             "check_settings", "check_namesake", "check_subagent_models",
+                             "check_old_installs", "check_gitignore", "check_efforts"):
+                    p = mock.patch.object(doctor, name, lambda *a, **k: None)
+                    p.start()
+                    self.addCleanup(p.stop)
+                rep = doctor.run(tmp)
+        self.assertIn("hook-launch", [i["check"] for i in rep.items], rep.items)
 
 
 if __name__ == "__main__":

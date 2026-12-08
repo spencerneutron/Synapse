@@ -1,13 +1,16 @@
 # Changelog
 
-## 2.10.1 — 2026-12-08 — Hooks start faster, most of all on Windows
+## 2.10.1 — 2026-12-08 — The hook launcher remembers its Python
 
-No store schema change. Fixes issue #36: on a loaded Windows machine every
-hook paid for four process starts (Git Bash, `cygpath`, a Python started only
-to check its version, then the Python that does the work) at 0.35 to 1 s
-each, and the Stop gate hit its 10 s timeout although its own work takes
-about 40 ms. Update with `claude plugin update synapse@synapse` and start new
-sessions.
+No store schema change. Addresses issue #36: on a loaded Windows machine
+every hook paid for three process starts (Git Bash, a Python started only to
+check its version, then the Python that does the work; four where the script
+path arrives in POSIX form and `cygpath` converts it) at 0.35 to 1 s each,
+and the Stop gate hit its 10 s timeout although its own work takes about
+40 ms. This release removes the version check start and remembers the
+`cygpath` result. The gain on Windows is expected from the process count and
+is not measured there yet (see "Measured, and not"). Update with
+`claude plugin update synapse@synapse` and start new sessions.
 
 ### Fixed
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-doctor.py — read-only health and conflict report for a Synapse install.
+doctor.py — health and conflict report for a Synapse install (read-only except the launcher's own `launcher-cache`).
 
   synapse doctor [--json] [--project-dir DIR]
 
@@ -9,7 +9,7 @@ resolves, and the conflicts INSTALL.md lists: same-named skills, competing
 always-on rules, other Stop, PreCompact, PreToolUse, PostToolUse and SessionEnd hooks, the
 auto-compact window (and where Synapse's marks land for it), an output style,
 hooks disabled by settings, an old V1/v1.5 install, an unignored
-.claude-work/, and the project's effort folders. It changes nothing. Exit code 1 when any check is an error.
+.claude-work/, and the project's effort folders. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
 """
 
 import argparse
@@ -235,11 +235,11 @@ def _is_windowsapps(p: str) -> bool:
 
 
 def _find_bash(which=shutil.which, windows: bool = False) -> str | None:
-    """bash as Claude Code runs it: on Windows skip System32's WSL launcher, use Git's."""
+    """bash as Claude Code runs it: on Windows skip System32's and WindowsApps' WSL launchers, use Git's."""
     found = which("bash")
     if not windows:
         return found
-    if found and "system32" not in found.replace("\\", "/").lower().split("/"):
+    if found and not (_is_windowsapps(found) or "system32" in found.replace("\\", "/").lower().split("/")):
         return found
     git = which("git")
     cands = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"]
@@ -858,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(rep.items, indent=2))
     else:
-        print("Synapse doctor (read-only)")
+        print("Synapse doctor (read-only except the launcher's cache)")
         for i in rep.items:
             print(f"  {i['level']:<6} {i['check']:<13} {i['detail']}")
             if i["fix"]:

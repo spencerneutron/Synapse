@@ -974,5 +974,69 @@ class CygpathCacheTests(LauncherCase):
         self.assertEqual(len(self.path1()), 1)
 
 
+class EnvironmentPassThroughTests(LauncherCase):
+    """The launcher's own variables must not replace the user's: whatever the
+    environment exports under a generic name reaches the interpreter unchanged."""
+
+    NAMES = ("TARGET", "CACHE", "NOW", "TTL", "WINDOWS", "HOME_DIR", "HIT")
+
+    def env_fake(self):
+        fake = make_fake(self.bin, "python3")
+        line = "printf 'env' >> \"$FAKE_ENV\"; " + "".join(
+            f"printf '|%s' \"${{{n}-unset}}\" >> \"$FAKE_ENV\"; " for n in self.NAMES
+        ) + "printf '\\n' >> \"$FAKE_ENV\"\n"
+        text = fake.read_text().replace('if [ "$kind" = run ]; then', line + 'if [ "$kind" = run ]; then', 1)
+        fake.write_text(text)
+
+    def test_exported_generic_names_reach_the_interpreter_unchanged(self):
+        self.env_fake()
+        envfile = self.tmp / "env.log"
+        odd = {n: f"odd-{n.lower()}" for n in self.NAMES}
+        over = dict(odd, FAKE_ENV=envfile)
+        expected = ["env", *odd.values()]
+        for label in ("miss", "hit"):
+            with self.subTest(label):
+                self.ok(self.launch(self.s, env=over))
+                log = self.take_log()
+                self.assertEqual(log[-1][:2], ["run", "python3"])
+                self.assertEqual("probe" in [e[0] for e in log], label == "miss", log)
+                rows = [l.split("|") for l in envfile.read_text().splitlines()]
+                envfile.unlink()
+                self.assertTrue(rows)
+                for row in rows:
+                    self.assertEqual(row, expected)
+
+
+class LastEntryAndHooksTests(LauncherCase):
+    def test_the_last_py1_line_wins(self):
+        first = make_fake(self.bin, "first-python")
+        second = make_fake(self.bin, "second-python")
+        stamp = int(time.time())
+        self.cache.write_bytes(
+            f"py1\t3.12\t{stamp}\t{first}\t{first}\npy1\t3.12\t{stamp}\t{second}\t{second}\n".encode())
+        self.ok(self.launch(self.s))
+        self.assert_hit(self.take_log(), "second-python", self.s)
+
+    def test_stop_hooks_have_15_seconds_and_every_py_file_goes_through_the_launcher(self):
+        # test_hooks.HooksJsonShapeTests already pins the 16 commands and their shape.
+        import json
+        import re
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        stop = [h for g in hooks["Stop"] for h in g["hooks"]]
+        self.assertTrue(stop)
+        for h in stop:
+            with self.subTest(command=h["command"]):
+                self.assertEqual(h["timeout"], 15)
+        scripts = 0
+        for groups in hooks.values():
+            for g in groups:
+                for h in g["hooks"]:
+                    if re.search(r"\.py\b", h["command"]):
+                        scripts += 1
+                        with self.subTest(command=h["command"]):
+                            self.assertIn('bash "${CLAUDE_PLUGIN_ROOT}/lib/py.sh" ', h["command"])
+        self.assertGreater(scripts, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,46 +43,46 @@
 # file there), no associative arrays.
 set -e
 export PYTHONUTF8=1
-MIN="${SYNAPSE_MIN_PY:-3.11}"
-OPTIONAL="${SYNAPSE_OPTIONAL:-}"
-REFRESH=""
-TTL=86400
-TAB=$'\t'
-NL=$'\n'
+SYN_MIN="${SYNAPSE_MIN_PY:-3.11}"
+SYN_OPTIONAL="${SYNAPSE_OPTIONAL:-}"
+SYN_REFRESH=""
+SYN_TTL=86400
+SYN_TAB=$'\t'
+SYN_NL=$'\n'
 
 # Leading launcher flags; the first other argument is the script.
 while [ $# -gt 0 ]; do
     case "$1" in
-        --optional) OPTIONAL=1; shift ;;
-        --min-py) MIN="${2:-$MIN}"; shift; [ $# -gt 0 ] && shift ;;
-        --refresh) REFRESH=1; shift ;;
+        --optional) SYN_OPTIONAL=1; shift ;;
+        --min-py) SYN_MIN="${2:-$SYN_MIN}"; shift; [ $# -gt 0 ] && shift ;;
+        --refresh) SYN_REFRESH=1; shift ;;
         *) break ;;
     esac
 done
 
-WINDOWS=""
+SYN_WINDOWS=""
 case "${OS:-}:${OSTYPE:-}" in
-    Windows_NT:*|*:msys*|*:cygwin*) WINDOWS=1 ;;
+    Windows_NT:*|*:msys*|*:cygwin*) SYN_WINDOWS=1 ;;
 esac
 
 debug() {
     if [ -n "${SYNAPSE_PY_DEBUG:-}" ]; then echo "synapse-py: $*" >&2; fi
 }
 
-# True when $1 is an absolute path: POSIX, or a drive path where $WINDOWS is
+# True when $1 is an absolute path: POSIX, or a drive path where $SYN_WINDOWS is
 # set (elsewhere "C:/x" is a relative name, and a cache that Git Bash wrote in
 # a shared home must not run a file from the working directory).
 absolute() {
     case "$1" in
         /*) return 0 ;;
-        [A-Za-z]:[\\/]*) [ -n "$WINDOWS" ] && return 0 ;;
+        [A-Za-z]:[\\/]*) [ -n "$SYN_WINDOWS" ] && return 0 ;;
     esac
     return 1
 }
 
 # True when $1 can sit in one tab-separated field of the cache.
 plain() {
-    case "$1" in *"$TAB"*|*"$NL"*|*$'\r'*) return 1 ;; esac
+    case "$1" in *"$SYN_TAB"*|*"$SYN_NL"*|*$'\r'*) return 1 ;; esac
     return 0
 }
 
@@ -100,107 +100,107 @@ at_least() {
     [ "${1%%.*}" -eq "${2%%.*}" ] && [ "${1#*.}" -ge "${2#*.}" ]
 }
 
-# Seconds since the epoch into NOW: a builtin from bash 4.2, `date` before
+# Seconds since the epoch into SYN_NOW: a builtin from bash 4.2, `date` before
 # that (macOS). 0 when neither works: then no entry is a hit and none is written.
-NOW=0
+SYN_NOW=0
 clock() {
-    printf -v NOW '%(%s)T' -1 2>/dev/null || NOW="$(date +%s 2>/dev/null)" || NOW=0
-    case "$NOW" in ""|*[!0-9]*|????????????????*) NOW=0 ;; esac
+    printf -v SYN_NOW '%(%s)T' -1 2>/dev/null || SYN_NOW="$(date +%s 2>/dev/null)" || SYN_NOW=0
+    case "$SYN_NOW" in ""|*[!0-9]*|????????????????*) SYN_NOW=0 ;; esac
 }
 
 # The Synapse home, as lib/synapse/paths.py home() resolves it. Python expands
 # "~" from USERPROFILE on Windows and from HOME elsewhere. A home this cannot
 # resolve the same way ("~user/x", or "~" with no HOME) simply gets no cache.
-HOME_DIR="${SYNAPSE_HOME:-${EVAL_SYNAPSE_HOME:-}}"
-if [ -z "$HOME_DIR" ]; then
-    HOME_DIR="${CLAUDE_CONFIG_DIR:-}"
+SYN_HOME_DIR="${SYNAPSE_HOME:-${EVAL_SYNAPSE_HOME:-}}"
+if [ -z "$SYN_HOME_DIR" ]; then
+    SYN_HOME_DIR="${CLAUDE_CONFIG_DIR:-}"
     # shellcheck disable=SC2088  # a literal tilde, expanded below as Python does
-    [ -n "$HOME_DIR" ] || HOME_DIR="~/.claude"
-    HOME_DIR="$HOME_DIR/synapse"
+    [ -n "$SYN_HOME_DIR" ] || SYN_HOME_DIR="~/.claude"
+    SYN_HOME_DIR="$SYN_HOME_DIR/synapse"
 fi
-USER_HOME="${HOME:-}"
-if [ -n "$WINDOWS" ] && [ -n "${USERPROFILE:-}" ]; then
-    USER_HOME="$USERPROFILE"
+SYN_USER_HOME="${HOME:-}"
+if [ -n "$SYN_WINDOWS" ] && [ -n "${USERPROFILE:-}" ]; then
+    SYN_USER_HOME="$USERPROFILE"
 fi
 # shellcheck disable=SC2088
-case "$HOME_DIR" in
+case "$SYN_HOME_DIR" in
     "~"|"~/"*)
-        if [ -n "$USER_HOME" ]; then
-            HOME_DIR="$USER_HOME${HOME_DIR#?}"
+        if [ -n "$SYN_USER_HOME" ]; then
+            SYN_HOME_DIR="$SYN_USER_HOME${SYN_HOME_DIR#?}"
         else
-            HOME_DIR=""
+            SYN_HOME_DIR=""
         fi ;;
-    "~"*) HOME_DIR="" ;;
+    "~"*) SYN_HOME_DIR="" ;;
 esac
-# CACHE: the file to read. WRITE: set when it may also be written. A symlink
+# SYN_CACHE: the file to read. SYN_WRITE: set when it may also be written. A symlink
 # is never followed, so a write cannot land outside the home.
-CACHE="" WRITE=""
-if [ "${SYNAPSE_PY_CACHE:-1}" != "0" ] && [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] \
-    && [ ! -L "$HOME_DIR/launcher-cache" ]; then
-    CACHE="$HOME_DIR/launcher-cache"
-    if [ -f "$CACHE" ]; then
-        if [ -w "$CACHE" ]; then WRITE=1; fi
-    elif [ ! -e "$CACHE" ] && [ -w "$HOME_DIR" ]; then
-        WRITE=1
+SYN_CACHE="" SYN_WRITE=""
+if [ "${SYNAPSE_PY_CACHE:-1}" != "0" ] && [ -n "$SYN_HOME_DIR" ] && [ -d "$SYN_HOME_DIR" ] \
+    && [ ! -L "$SYN_HOME_DIR/launcher-cache" ]; then
+    SYN_CACHE="$SYN_HOME_DIR/launcher-cache"
+    if [ -f "$SYN_CACHE" ]; then
+        if [ -w "$SYN_CACHE" ]; then SYN_WRITE=1; fi
+    elif [ ! -e "$SYN_CACHE" ] && [ -w "$SYN_HOME_DIR" ]; then
+        SYN_WRITE=1
     fi
 fi
 
 # Read the cache: the interpreter, and the converted form of this script path.
-TARGET="${1:-}"
-C_VER="" C_STAMP="" C_EXE="" C_REAL="" C_ARG="" C_TARGET="" C_PATHS=0
-if [ -n "$CACHE" ] && [ -z "$REFRESH" ] && [ -f "$CACHE" ] && [ -r "$CACHE" ]; then
-    while IFS="$TAB" read -r kind f1 f2 f3 f4 f5; do
-        case "$kind" in
-            py1) C_VER="$f1"; C_STAMP="$f2"; C_EXE="$f3"; C_REAL="$f4"; C_ARG="$f5" ;;
+SYN_TARGET="${1:-}"
+SYN_C_VER="" SYN_C_STAMP="" SYN_C_EXE="" SYN_C_REAL="" SYN_C_ARG="" SYN_C_TARGET="" SYN_C_PATHS=0
+if [ -n "$SYN_CACHE" ] && [ -z "$SYN_REFRESH" ] && [ -f "$SYN_CACHE" ] && [ -r "$SYN_CACHE" ]; then
+    while IFS="$SYN_TAB" read -r SYN_kind SYN_f1 SYN_f2 SYN_f3 SYN_f4 SYN_f5; do
+        case "$SYN_kind" in
+            py1) SYN_C_VER="$SYN_f1"; SYN_C_STAMP="$SYN_f2"; SYN_C_EXE="$SYN_f3"; SYN_C_REAL="$SYN_f4"; SYN_C_ARG="$SYN_f5" ;;
             path1)
-                C_PATHS=$((C_PATHS + 1))
-                if [ "$f1" = "$TARGET" ] && [ -n "$f2" ]; then C_TARGET="$f2"; fi ;;
+                SYN_C_PATHS=$((SYN_C_PATHS + 1))
+                if [ "$SYN_f1" = "$SYN_TARGET" ] && [ -n "$SYN_f2" ]; then SYN_C_TARGET="$SYN_f2"; fi ;;
         esac
-    done < "$CACHE" 2>/dev/null || true
+    done < "$SYN_CACHE" 2>/dev/null || true
 fi
 
 # A hit needs no probe: every check below is a bash builtin.
-HIT=""
-if [ -n "$C_EXE" ] && [ -n "$C_REAL" ] && absolute "$C_EXE" && at_least "$C_VER" "$MIN"; then
-    case "$C_STAMP" in ""|*[!0-9]*|????????????????*) C_STAMP=0 ;; esac
+SYN_HIT=""
+if [ -n "$SYN_C_EXE" ] && [ -n "$SYN_C_REAL" ] && absolute "$SYN_C_EXE" && at_least "$SYN_C_VER" "$SYN_MIN"; then
+    case "$SYN_C_STAMP" in ""|*[!0-9]*|????????????????*) SYN_C_STAMP=0 ;; esac
     clock
-    if [ "$NOW" -gt 0 ] && [ -f "$C_EXE" ] && [ -x "$C_EXE" ] && [ "$C_EXE" -ef "$C_REAL" ] \
-        && [ ! "$C_EXE" -nt "$CACHE" ] \
-        && [ "$NOW" -ge "$C_STAMP" ] && [ $((NOW - 10#$C_STAMP)) -lt "$TTL" ] \
-        && [ -r "$TARGET" ]; then
-        HIT=1
+    if [ "$SYN_NOW" -gt 0 ] && [ -f "$SYN_C_EXE" ] && [ -x "$SYN_C_EXE" ] && [ "$SYN_C_EXE" -ef "$SYN_C_REAL" ] \
+        && [ ! "$SYN_C_EXE" -nt "$SYN_CACHE" ] \
+        && [ "$SYN_NOW" -ge "$SYN_C_STAMP" ] && [ $((SYN_NOW - 10#$SYN_C_STAMP)) -lt "$SYN_TTL" ] \
+        && [ -r "$SYN_TARGET" ]; then
+        SYN_HIT=1
     fi
 fi
 # A miss rewrites the cache, so the script path is converted again too.
-if [ -z "$HIT" ]; then C_TARGET=""; fi
+if [ -z "$SYN_HIT" ]; then SYN_C_TARGET=""; fi
 
-NEW_TARGET=""
+SYN_NEW_TARGET=""
 if command -v cygpath >/dev/null 2>&1; then
-    converted=()
-    first=1
-    for a in "$@"; do
-        case "$a" in
+    SYN_converted=()
+    SYN_first=1
+    for SYN_a in "$@"; do
+        case "$SYN_a" in
             /*)
-                if [ -n "$first" ] && [ -n "$C_TARGET" ]; then
-                    a="$C_TARGET"
-                elif [ -n "$first" ]; then
-                    a="$(cygpath -w "$a")"
-                    NEW_TARGET="$a"
+                if [ -n "$SYN_first" ] && [ -n "$SYN_C_TARGET" ]; then
+                    SYN_a="$SYN_C_TARGET"
+                elif [ -n "$SYN_first" ]; then
+                    SYN_a="$(cygpath -w "$SYN_a")"
+                    SYN_NEW_TARGET="$SYN_a"
                 else
-                    a="$(cygpath -w "$a")"
+                    SYN_a="$(cygpath -w "$SYN_a")"
                 fi ;;
         esac
-        converted+=("$a")
-        first=""
+        SYN_converted+=("$SYN_a")
+        SYN_first=""
     done
-    set -- "${converted[@]}"
+    set -- "${SYN_converted[@]}"
 fi
 
-if [ -n "$HIT" ]; then
-    if [ -n "$NEW_TARGET" ] && [ -n "$WRITE" ] && [ "$C_PATHS" -lt 16 ] && plain "$TARGET$NEW_TARGET"; then
-        { printf 'path1\t%s\t%s\n' "$TARGET" "$NEW_TARGET" >> "$CACHE"; } 2>/dev/null || true
+if [ -n "$SYN_HIT" ]; then
+    if [ -n "$SYN_NEW_TARGET" ] && [ -n "$SYN_WRITE" ] && [ "$SYN_C_PATHS" -lt 16 ] && plain "$SYN_TARGET$SYN_NEW_TARGET"; then
+        { printf 'path1\t%s\t%s\n' "$SYN_TARGET" "$SYN_NEW_TARGET" >> "$SYN_CACHE"; } 2>/dev/null || true
     fi
-    debug "hit $C_EXE"
+    debug "hit $SYN_C_EXE"
     # With execfail a failed exec returns instead of ending the shell, so a
     # remembered file this machine cannot run falls through to the search.
     # bash 3.2 (macOS) still ends the shell there under set -e, even with
@@ -208,145 +208,145 @@ if [ -n "$HIT" ]; then
     # "cannot execute" lines for that one launch, also under --optional.
     set +e
     shopt -s execfail
-    if [ -n "$C_ARG" ]; then
-        exec "$C_EXE" "$C_ARG" "$@"
+    if [ -n "$SYN_C_ARG" ]; then
+        exec "$SYN_C_EXE" "$SYN_C_ARG" "$@"
     else
-        exec "$C_EXE" "$@"
+        exec "$SYN_C_EXE" "$@"
     fi
     shopt -u execfail
     set -e
-    debug "cannot run $C_EXE"
+    debug "cannot run $SYN_C_EXE"
     # Forget it, so the next launch does not try it again if the search finds nothing.
-    if [ -n "$WRITE" ]; then { : > "$CACHE"; } 2>/dev/null || true; fi
+    if [ -n "$SYN_WRITE" ]; then { : > "$SYN_CACHE"; } 2>/dev/null || true; fi
 fi
 debug "miss"
 
-# Succeeds when the interpreter runs, meets $MIN, and can read the target
+# Succeeds when the interpreter runs, meets $SYN_MIN, and can read the target
 # script; prints its version, its own path and that path's real path on one
 # marked line. Kept on one line: some Windows shims pass arguments through
 # cmd.exe, which cuts them at a newline.
 probe() {
     "$@" -c 'import os, sys; t, m = sys.argv[1], tuple(map(int, sys.argv[2].split("."))); v = sys.version_info; ok = v[:2] >= m and os.access(t, os.R_OK); ok and print("\t".join(["synapse-py", str(v[0]) + "." + str(v[1]), sys.executable or "", os.path.realpath(sys.executable or ".")])); sys.exit(0 if ok else 1)' \
-        "$SYNAPSE_TARGET" "$MIN" 2>/dev/null
+        "$SYN_PROBE_TARGET" "$SYN_MIN" 2>/dev/null
 }
 
 # Probe a candidate command; a candidate that does not print the marked line
 # is not a working Python (the Store stub can exit 0 and say nothing). On
-# success FOUND_CMD is the candidate as given. When the cache can be written,
-# FOUND_EXE (with FOUND_REAL, FOUND_ARG, FOUND_VER) names what to remember and
+# success SYN_FOUND_CMD is the candidate as given. When the cache can be written,
+# SYN_FOUND_EXE (with SYN_FOUND_REAL, SYN_FOUND_ARG, SYN_FOUND_VER) names what to remember and
 # exec instead: the candidate's own path when that is the interpreter itself,
 # else the interpreter's path when it runs by itself (so an alias, a launcher
 # or a shim is paid once), else the candidate's path.
-FOUND_VER="" FOUND_EXE="" FOUND_REAL="" FOUND_ARG="" FOUND_CMD=()
+SYN_FOUND_VER="" SYN_FOUND_EXE="" SYN_FOUND_REAL="" SYN_FOUND_ARG="" SYN_FOUND_CMD=()
 try_candidate() {
     local out rest ver exe real path
     out="$(probe "$@")" || return 1
-    rest="${out##*"synapse-py$TAB"}"
+    rest="${out##*"synapse-py$SYN_TAB"}"
     if [ "$rest" = "$out" ]; then return 1; fi
-    rest="${rest%%"$NL"*}"
+    rest="${rest%%"$SYN_NL"*}"
     rest="${rest%$'\r'}"
-    ver="${rest%%"$TAB"*}"
+    ver="${rest%%"$SYN_TAB"*}"
     at_least "$ver" "0.0" || return 1
-    FOUND_VER="$ver" FOUND_EXE="" FOUND_REAL="" FOUND_ARG="" FOUND_CMD=("$@")
-    if [ -z "$WRITE" ]; then return 0; fi
+    SYN_FOUND_VER="$ver" SYN_FOUND_EXE="" SYN_FOUND_REAL="" SYN_FOUND_ARG="" SYN_FOUND_CMD=("$@")
+    if [ -z "$SYN_WRITE" ]; then return 0; fi
 
     exe="" real=""
     case "$rest" in
-        *"$TAB"*"$TAB"*)
-            rest="${rest#*"$TAB"}"
-            exe="${rest%%"$TAB"*}"
-            real="${rest#*"$TAB"}" ;;
+        *"$SYN_TAB"*"$SYN_TAB"*)
+            rest="${rest#*"$SYN_TAB"}"
+            exe="${rest%%"$SYN_TAB"*}"
+            real="${rest#*"$SYN_TAB"}" ;;
     esac
-    if [ -n "$WINDOWS" ]; then
+    if [ -n "$SYN_WINDOWS" ]; then
         exe="${exe//\\//}"
         real="${real//\\//}"
     fi
     path="$(command -v "$1" 2>/dev/null)" || path=""
     if [ -z "${2:-}" ] && absolute "$path" && plain "$path" && [ "$path" -ef "$exe" ]; then
-        FOUND_EXE="$path"
+        SYN_FOUND_EXE="$path"
     elif absolute "$exe" && plain "$exe" && [ -f "$exe" ] && [ -x "$exe" ] && probe "$exe" >/dev/null; then
-        FOUND_EXE="$exe"
+        SYN_FOUND_EXE="$exe"
     elif absolute "$path" && plain "$path${2:-}"; then
-        FOUND_EXE="$path" FOUND_ARG="${2:-}"
+        SYN_FOUND_EXE="$path" SYN_FOUND_ARG="${2:-}"
     else
         return 0
     fi
-    if [ -z "$FOUND_ARG" ] && plain "$real" && [ "$FOUND_EXE" -ef "$real" ]; then
-        FOUND_REAL="$real"
+    if [ -z "$SYN_FOUND_ARG" ] && plain "$real" && [ "$SYN_FOUND_EXE" -ef "$real" ]; then
+        SYN_FOUND_REAL="$real"
     else
-        FOUND_REAL="$FOUND_EXE"
+        SYN_FOUND_REAL="$SYN_FOUND_EXE"
     fi
     return 0
 }
 
-SYNAPSE_TARGET="${1:-}"
-if [ -n "$WINDOWS" ]; then
-    CANDIDATES=("python" "py -3" "python3")
+SYN_PROBE_TARGET="${1:-}"
+if [ -n "$SYN_WINDOWS" ]; then
+    SYN_CANDIDATES=("python" "py -3" "python3")
 else
-    CANDIDATES=("python3" "python" "py -3")
+    SYN_CANDIDATES=("python3" "python" "py -3")
 fi
-CANDIDATES+=("python3.14" "python3.13" "python3.12" "python3.11" \
+SYN_CANDIDATES+=("python3.14" "python3.13" "python3.12" "python3.11" \
              "python3.15" "python3.16" "python3.17" "python3.18" "python3.19")
 
 # On Windows every PATH match of a name is a candidate, so an alias that comes
 # first on PATH cannot hide a real install; matches under a WindowsApps folder
 # (the Store stub, slow aliases) wait until everything else has failed.
-DEFERRED=()
-found=""
-for cmd in "${CANDIDATES[@]}"; do
-    name="${cmd%% *}"
-    arg=""
-    if [ "$name" != "$cmd" ]; then arg="${cmd#* }"; fi
-    command -v "$name" >/dev/null 2>&1 || continue
-    if [ -z "$WINDOWS" ]; then
+SYN_DEFERRED=()
+SYN_found=""
+for SYN_cmd in "${SYN_CANDIDATES[@]}"; do
+    SYN_name="${SYN_cmd%% *}"
+    SYN_arg=""
+    if [ "$SYN_name" != "$SYN_cmd" ]; then SYN_arg="${SYN_cmd#* }"; fi
+    command -v "$SYN_name" >/dev/null 2>&1 || continue
+    if [ -z "$SYN_WINDOWS" ]; then
         # shellcheck disable=SC2086
-        if try_candidate $cmd; then found=1; break; fi
+        if try_candidate $SYN_cmd; then SYN_found=1; break; fi
         continue
     fi
-    matches="$(type -aP "$name" 2>/dev/null)" || matches=""
-    while [ -n "$matches" ]; do
-        p="${matches%%"$NL"*}"
-        if [ "$p" = "$matches" ]; then matches=""; else matches="${matches#*"$NL"}"; fi
-        p="${p%$'\r'}"
-        if [ -z "$p" ] || ! plain "$p"; then continue; fi
-        case "$p" in
-            *[\\/][Ww]indows[Aa]pps[\\/]*) DEFERRED+=("$p$TAB$arg") ;;
+    SYN_matches="$(type -aP "$SYN_name" 2>/dev/null)" || SYN_matches=""
+    while [ -n "$SYN_matches" ]; do
+        SYN_p="${SYN_matches%%"$SYN_NL"*}"
+        if [ "$SYN_p" = "$SYN_matches" ]; then SYN_matches=""; else SYN_matches="${SYN_matches#*"$SYN_NL"}"; fi
+        SYN_p="${SYN_p%$'\r'}"
+        if [ -z "$SYN_p" ] || ! plain "$SYN_p"; then continue; fi
+        case "$SYN_p" in
+            *[\\/][Ww]indows[Aa]pps[\\/]*) SYN_DEFERRED+=("$SYN_p$SYN_TAB$SYN_arg") ;;
             *)
                 # shellcheck disable=SC2086
-                if try_candidate "$p" $arg; then found=1; break; fi ;;
+                if try_candidate "$SYN_p" $SYN_arg; then SYN_found=1; break; fi ;;
         esac
     done
-    if [ -n "$found" ]; then break; fi
+    if [ -n "$SYN_found" ]; then break; fi
 done
-if [ -z "$found" ]; then
-    for cmd in "${DEFERRED[@]}"; do
+if [ -z "$SYN_found" ]; then
+    for SYN_cmd in "${SYN_DEFERRED[@]}"; do
         # shellcheck disable=SC2086
-        if try_candidate "${cmd%%"$TAB"*}" ${cmd#*"$TAB"}; then found=1; break; fi
+        if try_candidate "${SYN_cmd%%"$SYN_TAB"*}" ${SYN_cmd#*"$SYN_TAB"}; then SYN_found=1; break; fi
     done
 fi
 
-if [ -n "$found" ]; then
-    if [ -z "$FOUND_EXE" ]; then
-        exec "${FOUND_CMD[@]}" "$@"
+if [ -n "$SYN_found" ]; then
+    if [ -z "$SYN_FOUND_EXE" ]; then
+        exec "${SYN_FOUND_CMD[@]}" "$@"
     fi
     clock
-    if [ "$NOW" -eq 0 ]; then
+    if [ "$SYN_NOW" -eq 0 ]; then
         :  # no clock: an entry could never be used, so none is written
-    elif [ -n "$NEW_TARGET" ] && plain "$TARGET$NEW_TARGET"; then
-        { printf 'py1\t%s\t%s\t%s\t%s%s\npath1\t%s\t%s\n' "$FOUND_VER" "$NOW" "$FOUND_EXE" "$FOUND_REAL" \
-            "${FOUND_ARG:+$TAB$FOUND_ARG}" "$TARGET" "$NEW_TARGET" > "$CACHE"; } 2>/dev/null || true
+    elif [ -n "$SYN_NEW_TARGET" ] && plain "$SYN_TARGET$SYN_NEW_TARGET"; then
+        { printf 'py1\t%s\t%s\t%s\t%s%s\npath1\t%s\t%s\n' "$SYN_FOUND_VER" "$SYN_NOW" "$SYN_FOUND_EXE" "$SYN_FOUND_REAL" \
+            "${SYN_FOUND_ARG:+$SYN_TAB$SYN_FOUND_ARG}" "$SYN_TARGET" "$SYN_NEW_TARGET" > "$SYN_CACHE"; } 2>/dev/null || true
     else
-        { printf 'py1\t%s\t%s\t%s\t%s%s\n' "$FOUND_VER" "$NOW" "$FOUND_EXE" "$FOUND_REAL" \
-            "${FOUND_ARG:+$TAB$FOUND_ARG}" > "$CACHE"; } 2>/dev/null || true
+        { printf 'py1\t%s\t%s\t%s\t%s%s\n' "$SYN_FOUND_VER" "$SYN_NOW" "$SYN_FOUND_EXE" "$SYN_FOUND_REAL" \
+            "${SYN_FOUND_ARG:+$SYN_TAB$SYN_FOUND_ARG}" > "$SYN_CACHE"; } 2>/dev/null || true
     fi
-    if [ -n "$FOUND_ARG" ]; then
-        exec "$FOUND_EXE" "$FOUND_ARG" "$@"
+    if [ -n "$SYN_FOUND_ARG" ]; then
+        exec "$SYN_FOUND_EXE" "$SYN_FOUND_ARG" "$@"
     fi
-    exec "$FOUND_EXE" "$@"
+    exec "$SYN_FOUND_EXE" "$@"
 fi
 
 # Optional hooks (recall hints, reminders) must never surface an error.
-[ -n "$OPTIONAL" ] && exit 0
-echo "synapse: no Python $MIN+ found (tried python3, python, py -3, python3.11-3.19)." >&2
+[ -n "$SYN_OPTIONAL" ] && exit 0
+echo "synapse: no Python $SYN_MIN+ found (tried python3, python, py -3, python3.11-3.19)." >&2
 echo "  macOS: brew install python   Windows: install from https://python.org (not the Microsoft Store)" >&2
 exit 1
