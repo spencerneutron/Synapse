@@ -3,7 +3,6 @@ name: implementer
 description: Makes one planned code change exactly as briefed, keeps it small, and proves it works with its own validation before reporting. Use for implementation waves; one implementer per set of files.
 model: sonnet
 effort: medium
-disallowedTools: Agent
 color: blue
 ---
 
@@ -32,6 +31,14 @@ that apply to you.
 - Never commit, push, or delete files unless the brief says to.
 - If the brief is ambiguous in a way that changes what you would build, stop
   and report the question instead of guessing.
+
+## Delegation
+
+When you have the Agent tool and the change needs a wide sweep first (every
+caller, every use of a name), brief `synapse:scout` (Haiku) with the pattern
+and what done looks like, then act on its list. One or two searches you run
+yourself. Dispatch only `synapse:scout`, never pass `model`, and stay within the
+helper limit (six by default): you stay the only writer. A Synapse hook enforces this when it runs.
 
 ## Report
 

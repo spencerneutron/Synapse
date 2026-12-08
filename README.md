@@ -32,7 +32,7 @@ claude plugin install synapse --marketplace spencerneutron/Synapse
    | `synapse:reviewer` | Adversarial review of a change or plan | Inherits the session's | No |
    | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
 
-   Independent briefs run as a wave. Every report is a claim: the main session runs its validation once before reporting the work as done.
+   Independent briefs run as a wave. The reviewer hands sweeps to `synapse:scout` and test runs to `synapse:verifier`, and the implementer hands wide searches to `synapse:scout`, so a frontier-model reviewer does not run every grep itself. Inside Synapse's role agents, a Synapse hook denies any other nested agent type, a `model` on the call, and more than `[agents] max_helpers` helpers per agent; a non-Synapse sub-agent is not governed. Every report is a claim: the main session runs its validation once before reporting the work as done.
 3. **Emit.** Every final message meets the emission contract: no praise or filler openers, no pleasantry, recap or offer closers, no tic words, placeholders or emoji, and a cap on headings in a short message. The Stop hook checks it and asks for one rewrite when it fails; `synapse:emission-contract` holds the reference text.
 4. **Checkpoint.** `/synapse:checkpoint` writes the live state to `EXECUTION.md` and `NOTES.md` without ending the turn: between stages, before stepping away, or when the Stop gate asks. After it, `/clear` loses nothing.
 5. **End.** `/synapse:end-session` writes the session notes (open questions, deferred items, why the pivots happened) from live context, archives the working files under a session ID, and runs extraction last in the same turn. Extraction writes notes without asking by default; `synapse extract review` lists what it wrote.
@@ -63,7 +63,7 @@ New planning in a project with no planning files starts an effort folder, and a 
 |---|---|
 | SessionStart | Loads the rules and the platform notes, lists the project's Facts and, in a project with effort folders, its open efforts, reports archives never extracted and notes written by automatic extraction, starts a due team sync |
 | UserPromptSubmit | Adds a recall hint (up to three ranked snippets above a score threshold) and a one-line digest of the delegation rule |
-| PreToolUse | Above half the context window, denies the next hands-on call once at the fifth, tenth and twentieth call of a step and names the role to brief; the retry goes through, and a dispatch or a new prompt resets the count |
+| PreToolUse | Above half the context window, denies the next hands-on call once at the fifth, tenth and twentieth call of a step and names the role to brief; the retry goes through, and a dispatch or a new prompt resets the count. On `Agent` and `Task` calls it also denies a Synapse role agent's dispatch outside its helpers |
 | PostToolUse, PostToolUseFailure | Below that threshold, a reminder at the same counts; a context-size line at 60% and 90% of the window |
 | Stop | The emission contract, with one rewrite; a checkpoint ask once at 60% and once at 90% of the window; a hold while a dispatched sub-agent is still running (skipped when the final message already names the wait and the agent) |
 | PreCompact | Guidance for the compaction summary: what to keep, which planning files exist, where the resume state is |
@@ -87,6 +87,7 @@ One global store, `main`, serves every project by default; a project opts into i
 | `[nudge] context_window` | unset | Window the context marks are measured against; unset reads Claude Code's auto-compact setting, else the model's default |
 | `[gate] enabled`, `min_context` | true, 0.5 | The deny, and the context fraction above which it applies |
 | `[gate] checkpoint`, `wait_for_agents` | true, true | The Stop checkpoint ask and the hold for a running sub-agent (skipped when the final message already names the wait and the agent) |
+| `[agents] delegate`, `max_helpers` | true, 6 | Whether the reviewer and implementer may dispatch helper roles, and how many helpers each agent may start. `[agents]` is validated together with `[recall]`, `[nudge]`, `[gate]`, `[continuation]`, `[extract]` and `[archive]`: an invalid value read from any of them (a wrong type or range), or a `config.toml` or `.synapse.toml` that does not parse, turns helper dispatch off and silences the hooks that need a setting to act (among them the recall hint, the Facts list, reminders, nudges, the gate's deny and Stop asks, and the SessionEnd failsafe archive) until fixed; the other hooks, such as the session-start rules, the effort index and the emission check, still run; `synapse doctor` reports it |
 | `[stores.<name>] notes` | obsidian | `obsidian` keeps the store's notes in an Obsidian vault; `folder` keeps them in a plain folder (`vault_path`, default `<store>/vault`) and never runs the Obsidian CLI |
 | `[extract] accept` | auto | `auto` writes notes and lists them for review; `review` asks before writing |
 | `[extract] on_exit` | false | Detached extraction after the failsafe archive |

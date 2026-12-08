@@ -1,5 +1,68 @@
 # Changelog
 
+## 2.10.0 — 2026-12-08 — Role agents hand off mechanical work
+
+No store schema change. The reviewer and the implementer gain the Agent tool
+and may start helper roles; nothing else about the roles or their models
+changes. Update with
+`claude plugin update synapse@synapse` and start new sessions.
+
+### Added
+
+- **Helper dispatch.** `synapse:reviewer` may dispatch `synapse:scout`
+  (Haiku) and `synapse:verifier` (Sonnet); `synapse:implementer` may dispatch
+  `synapse:scout`. The reviewer inherits the session's model, often the most
+  expensive tier, and ran every grep and test run at that price. It now keeps
+  the judgment and hands off the sweeps and runs. Scout, verifier, researcher
+  and extractor dispatch nothing.
+- **A spawn guard.** A PreToolUse hook denies, for a call made inside a
+  `synapse:*` agent, any agent type outside the allowed pairs, a `model` on
+  the call, and more than `[agents] max_helpers` helpers (default 6) per
+  agent. The pair and `model` checks need no settings.
+  `[agents]` is validated together with `[recall]`, `[nudge]`, `[gate]`, `[continuation]`, `[extract]` and `[archive]`: an invalid value read from any of them (a wrong type or range), or a `config.toml` or `.synapse.toml` that does not parse, turns helper dispatch off and silences the hooks that need a setting to act (among them the recall hint, the Facts list, reminders, nudges, the gate's deny and Stop asks, and the SessionEnd failsafe archive) until fixed; the other hooks, such as the session-start rules, the effort index and the emission check, still run (`synapse doctor` reports it). Each role's body states the limit as a rule, and the hook is
+  the backstop: with hooks disabled or no Python 3.11+ the hook does not run
+  and only the rule, the leaf roles' tool allowlists and Claude Code's own
+  depth limit remain. The cap counts the dispatches the hook allowed over
+  the calling agent's lifetime; a count that cannot be written allows the
+  dispatch. On Windows, appends are not atomic, so a parallel wave can exceed
+  the cap.
+- **An in-reviewer nudge.** Inside a reviewer, at 2x and 4x `[nudge] calls`
+  shell calls in a row, one line names scout and verifier. A dispatch resets
+  the count, and the line stops once the helper cap is spent.
+- **`tools/live-check-nesting.sh`.** A paid live check (about $0.20 per run,
+  capped at $1) of the helper dispatch and the spawn guard in one headless
+  session; a forbidden dispatch the role declines by its own rule is reported
+  as HELD. `--grade <folder>` re-grades a kept run for free.
+- **`[agents]` settings.** `delegate = false` turns helper dispatch off;
+  `max_helpers` sets the cap.
+- **`synapse doctor` `agent-models` row.** An info row when
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is 1 (when sources set different numbers, it lists
+  each with its number): nested agents are off, so the
+  reviewer and implementer do the work themselves on their own model. The
+  row for disabled hooks now says the dispatch limits are not enforced
+  either.
+
+### Changed
+
+- **`synapse:implementer`** no longer has `disallowedTools: Agent`.
+- **Rules and docs.** The role table in `core.md` and the README name the
+  reviewer's helpers; `AGENTS.md` says `gate.py`'s `HELPERS` table is the one
+  list of who may dispatch whom.
+
+Live checks (`tools/live-check-nesting.sh --yes`, 2026-12-08, Claude Code
+2.1.314, Sonnet sessions). Run 1 ($0.20, first build, before the role bodies
+stated the limit as a rule): the hook input of a call made inside
+`synapse:reviewer` carries `agent_id` and `agent_type` `synapse:reviewer`;
+the reviewer's `synapse:scout` helper ran on Haiku; its `general-purpose`
+dispatch and its `model: "opus"` dispatch were attempted and denied with the
+`Synapse:` reasons; the main session's own dispatch of the reviewer was not
+denied. Run 2 ($0.19, final build): the helper dispatch passed again, scout on
+Haiku; the reviewer declined both forbidden dispatches by its body's rule, so
+the hook's deny was not reached in that run (reported as HELD). Two sessions, one Claude Code version; the
+implementer's path, the helper cap, `delegate = false`, a verifier dispatch and the in-reviewer nudge line
+were not run live (the nudge line's delivery inside a sub-agent has unit
+tests only).
+
 ## 2.9.1 — 2026-11-16 — Fixes from the first large migration
 
 No store schema change. The `synapse effort migrate` proposal keeps version 1;

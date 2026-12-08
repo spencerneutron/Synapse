@@ -130,6 +130,105 @@ class NudgeTests(unittest.TestCase):
         self.call(tool="Agent", agent_id="a1")
         self.assertEqual(self.state().stat().st_size, 2)
 
+    def test_reviewer_helper_nudge(self):
+        rev = dict(agent_id="r1", agent_type="synapse:reviewer")
+        self.assertEqual([i for i in range(1, 25) if self.call(**rev)], [10, 20])
+        out = None
+        self.setUp()
+        for _ in range(10):
+            out = self.call(**rev)
+        self.assertEqual(out["additionalContext"],
+                         "Synapse: 10 shell calls in a row in this review. If you have the Agent tool "
+                         "and sweeps or test runs remain, brief a helper that runs on a cheaper model "
+                         "than yours: synapse:scout (Haiku) for inventories and searches, "
+                         "synapse:verifier (Sonnet) for test runs. Keep the judgment here.")
+        self.assertFalse(self.state().exists())   # the main session's count is untouched
+
+    def test_reviewer_nudge_reset_exempt_and_other_agents(self):
+        rev = dict(agent_id="r1", agent_type="synapse:reviewer")
+        for _ in range(9):
+            self.call(**rev)
+        self.assertIsNone(self.call(tool="Agent", **rev))
+        self.assertIsNone(self.call(**rev))   # count restarted: 1, not 10
+        for _ in range(8):
+            self.call(**rev)
+        self.assertIsNotNone(self.call(**rev))   # 10th since the dispatch
+        self.setUp()
+        for _ in range(12):
+            self.assertIsNone(self.call(tool="Bash", agent_id="r1", agent_type="synapse:reviewer",
+                                        tool_input={"command": "synapse where"}))
+        for kind in ("synapse:implementer", "synapse:scout", "general-purpose", None):
+            extra = {} if kind is None else {"agent_type": kind}
+            self.assertEqual([i for i in range(1, 25) if self.call(agent_id="x1", **extra)], [], kind)
+        self.assertIsNone(self.call(tool="Edit", **rev))
+
+    def test_reviewer_nudge_settings_and_hostile_id(self):
+        rev = dict(agent_id="r1", agent_type="synapse:reviewer")
+        for cfg in ("[agents]\ndelegate = false\n", "[agents]\nmax_helpers = 0\n", "[nudge]\ncalls = 0\n"):
+            (self.home / "config.toml").write_text(cfg)
+            self.assertEqual([i for i in range(1, 25) if self.call(**rev)], [], cfg)
+        (self.home / "config.toml").write_text("[nudge]\ncalls = 2\n")
+        self.assertEqual([i for i in range(1, 10) if self.call(**rev)], [4, 8])
+        st = self.home / "state"
+        for _ in range(8):
+            self.call(agent_id="../../x", agent_type="synapse:reviewer")
+        self.assertEqual((st / "nudge-s1.shells-x").stat().st_size, 8)
+        self.call(agent_id="x" * 500, agent_type="synapse:reviewer")
+        long = [f for f in st.iterdir() if f.name.startswith("nudge-s1.shells-x")
+                and f.name != "nudge-s1.shells-x"]
+        self.assertEqual([len(f.name) - len("nudge-s1.shells-") for f in long], [64])
+        outside = [f for f in self.home.parent.rglob("*x*")
+                   if f.is_file() and st not in f.parents and f.name != "config.toml"]
+        self.assertEqual(outside, [])
+
+    def test_reviewer_nudge_ids_that_sanitize_to_nothing_are_counted(self):
+        (self.home / "config.toml").write_text("[nudge]\ncalls = 2\n")
+        for aid in (7, True, "///", "\u00e9\u00e8"):
+            with self.subTest(aid=aid):
+                for f in (self.home / "state").glob("nudge-s1.shells-*"):
+                    f.unlink()
+                got = [i for i in range(1, 6)
+                       if self.call(agent_id=aid, agent_type="synapse:reviewer")]
+                self.assertEqual(got, [4])
+                files = list((self.home / "state").glob("nudge-s1.shells-h-*"))
+                self.assertEqual([f.stat().st_size for f in files], [5])
+                self.assertEqual(len(files[0].name) - len("nudge-s1.shells-h-"), 16)
+
+    def test_reviewer_line_off_once_the_cap_is_spent(self):
+        rev = dict(agent_id="r1", agent_type="synapse:reviewer")
+        (self.home / "config.toml").write_text("[agents]\nmax_helpers = 2\n")
+        st = self.home / "state"
+        st.mkdir(parents=True, exist_ok=True)
+        (st / "nudge-s1.helpers-r1").write_bytes(b"..")
+        self.assertEqual([i for i in range(1, 25) if self.call(**rev)], [])
+        self.assertEqual((st / "nudge-s1.shells-r1").stat().st_size, 24)   # still counted
+        (st / "nudge-s1.helpers-r1").write_bytes(b".")
+        (st / "nudge-s1.shells-r1").unlink()
+        self.assertEqual([i for i in range(1, 25) if self.call(**rev)], [10, 20])
+
+    def test_reviewer_count_resets_on_dispatch_not_on_failure(self):
+        rev = dict(agent_id="r1", agent_type="synapse:reviewer")
+        f = self.home / "state" / "nudge-s1.shells-r1"
+        for _ in range(5):
+            self.call(**rev)
+        self.call(tool="Agent", event="PostToolUseFailure", **rev)
+        self.assertEqual(f.stat().st_size, 5)
+        self.call(tool="Agent", event="PostToolUse", **rev)
+        self.assertFalse(f.exists())
+
+    def test_prune_keeps_this_sessions_agent_files(self):
+        st = self.home / "state"
+        st.mkdir(parents=True, exist_ok=True)
+        old = time.time() - 3 * 24 * 3600
+        keep = [st / "nudge-s1.helpers-a1", st / "nudge-s1.shells-a1"]
+        gone = [st / "nudge-s2.helpers-a1", st / "nudge-s2.shells-a1", st / "nudge-s10.helpers-a1"]
+        for f in keep + gone:
+            f.write_bytes(b"...")
+            os.utime(f, (old, old))
+        self.send({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})
+        self.assertTrue(all(f.exists() for f in keep))
+        self.assertFalse(any(f.exists() for f in gone))
+
     def test_other_tools_ignored(self):
         for tool in ("Read", "Grep", "Glob", "WebFetch"):
             self.assertIsNone(self.call(tool=tool))

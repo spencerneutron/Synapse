@@ -78,6 +78,10 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 # wait_for_agents = true  # Stop: once per prompt, ask to wait while a dispatched sub-agent is still running, unless the final message already names the wait and the agent
 # A project's .synapse.toml may override [nudge] and [gate] keys for that project.
 
+[agents]
+# delegate = true      # let synapse:reviewer and synapse:implementer dispatch cheap helper sub-agents (PreToolUse guard); false denies every such dispatch
+# max_helpers = 6      # helper dispatches one role agent may make; 0 denies them all
+
 [continuation]
 # compact_guide = true     # PreCompact: guidance for the compaction summary; false prints nothing
 
@@ -142,7 +146,12 @@ PROJECT_TABLES = ("nudge", "gate")   # behaviour a project's .synapse.toml may o
 def settings(cwd: Path | None = None) -> dict:
     """Behaviour switches from config.toml, with defaults. The nearest
     .synapse.toml (from cwd) may override keys of PROJECT_TABLES. Exits with a
-    clear error on a wrong type, so doctor reports it and the hooks stay silent."""
+    clear error on a wrong type or range, so doctor reports it and the hooks that need a
+    setting to act stay silent (among them the recall hint, the Facts list,
+    reminders, nudges, the gate's deny and Stop asks, and the SessionEnd failsafe
+    archive); the other hooks, such as the session-start rules, the effort index
+    and the emission check, still run, and the spawn guard in gate.py denies
+    helper dispatch."""
     cfg = load_toml(config_path())
     marker = find_upwards((cwd or Path.cwd()), MARKER)
     mk = load_toml(marker) if marker else {}
@@ -184,6 +193,9 @@ def settings(cwd: Path | None = None) -> dict:
                                         "a number from 0 to 1")),
         "gate_checkpoint": value("gate", "checkpoint", True, lambda v: True, "true or false"),
         "gate_wait_for_agents": value("gate", "wait_for_agents", True, lambda v: True, "true or false"),
+        "agents_delegate": value("agents", "delegate", True, lambda v: True, "true or false"),
+        "agents_max_helpers": value("agents", "max_helpers", 6,
+                                    lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
         "compact_guide": value("continuation", "compact_guide", True, lambda v: True, "true or false"),
         "extract_remind": value("extract", "remind", True, lambda v: True, "true or false"),
         "extract_accept": value("extract", "accept", "auto", lambda v: v in ("auto", "review"),
