@@ -94,7 +94,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/lib/py.sh\" --optional \"${CLAUDE_PLUGIN_ROOT}/lib/synapse/cli.py\" gate --hook",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       }
