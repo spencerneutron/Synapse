@@ -41,8 +41,8 @@ is not measured there yet (see "Measured, and not"). Update with
   three) and warns at 1 s; on Windows the fix it names is an antivirus
   exclusion for the Python and bash programs. `launcher` reports a memory
   that is off or names a missing file. `python-alias` (Windows) reports a
-  `WindowsApps` Python on PATH. The check is the one place doctor writes:
-  its launcher runs can write `launcher-cache`.
+  `WindowsApps` Python on PATH. Doctor writes one file: its own start
+  and its launcher runs can write `launcher-cache`.
 
 ### Measured, and not
 

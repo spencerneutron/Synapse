@@ -223,7 +223,7 @@ def check_runtime(rep: Report, r: paths.Resolved) -> None:
                 f"create it, or set vault under [stores.{r.store}] in {tilde(paths.config_path())}")
 
 
-LAUNCH_WARN_MS = 1000   # a launcher start this slow leaves little of a hook's 10 s timeout
+LAUNCH_WARN_MS = 1000   # a launcher start this slow leaves little of most hooks' 10 s timeout
 LAUNCH_FIX_WINDOWS = ("exclude the Python and bash programs from antivirus real-time scanning (Windows "
                       "Security > Virus & threat protection > Exclusions, type Process), or ask the IT "
                       "team, and reduce the load on the machine")
@@ -288,7 +288,7 @@ def _run_bounded(cmd: list[str], env: dict | None, timeout: float) -> tuple[int,
 def _median_ms(cmd: list[str], runs: int = 3, env: dict | None = None,
                timeout: float = 10) -> tuple[float, str]:
     """Median wall-clock ms of `runs` runs, and stderr of the last run. A run slower
-    than `timeout` (a hook's own is 10 s) raises subprocess.TimeoutExpired at once."""
+    than `timeout` (most hooks' own is 10 s) raises subprocess.TimeoutExpired at once."""
     times, err = [], ""
     for _ in range(runs):
         t0 = time.perf_counter()

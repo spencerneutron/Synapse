@@ -986,7 +986,7 @@ class EnvironmentPassThroughTests(LauncherCase):
             f"printf '|%s' \"${{{n}-unset}}\" >> \"$FAKE_ENV\"; " for n in self.NAMES
         ) + "printf '\\n' >> \"$FAKE_ENV\"\n"
         text = fake.read_text().replace('if [ "$kind" = run ]; then', line + 'if [ "$kind" = run ]; then', 1)
-        fake.write_text(text)
+        fake.write_bytes(text.encode())   # bytes: write_text would write CRLF on Windows
 
     def test_exported_generic_names_reach_the_interpreter_unchanged(self):
         self.env_fake()
@@ -1009,8 +1009,9 @@ class EnvironmentPassThroughTests(LauncherCase):
 
 class LastEntryAndHooksTests(LauncherCase):
     def test_the_last_py1_line_wins(self):
-        first = make_fake(self.bin, "first-python")
-        second = make_fake(self.bin, "second-python")
+        # Forward slashes, as the launcher writes them (Windows would give backslashes).
+        first = Path(make_fake(self.bin, "first-python")).as_posix()
+        second = Path(make_fake(self.bin, "second-python")).as_posix()
         stamp = int(time.time())
         self.cache.write_bytes(
             f"py1\t3.12\t{stamp}\t{first}\t{first}\npy1\t3.12\t{stamp}\t{second}\t{second}\n".encode())
