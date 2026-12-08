@@ -1,6 +1,8 @@
 """The role agents' contracts: frontmatter, models, tool limits, size, and that
 the core rules name every role."""
 
+import os
+import tempfile
 import unittest
 
 from helpers import ROOT
@@ -11,10 +13,10 @@ WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 
 # role -> (model, tools allowlist or None, disallowed tools)
 EXPECTED = {
-    "implementer": ("sonnet", None, {"Agent"}),
+    "implementer": ("sonnet", None, set()),
     "verifier": ("sonnet", {"Read", "Grep", "Glob", "Bash"}, set()),
     "researcher": ("sonnet", {"Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "ToolSearch"}, set()),
-    "reviewer": ("inherit", {"Read", "Grep", "Glob", "Bash"}, set()),
+    "reviewer": ("inherit", {"Read", "Grep", "Glob", "Bash", "Agent"}, set()),
     "scout": ("haiku", {"Read", "Grep", "Glob", "Bash"}, set()),
     "extractor": ("sonnet", {"Read", "Write", "Grep", "Glob", "Bash"}, set()),
 }
@@ -95,6 +97,64 @@ class AgentTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertIsNotNone(row, "no table row in core.md")
                 self.assertIn(shown[model], row)
+
+    def test_only_reviewer_and_implementer_can_dispatch(self):
+        for role in EXPECTED:
+            fields, _ = frontmatter(AGENTS / f"{role}.md")
+            tools = tool_set(fields.get("tools"))
+            disallowed = tool_set(fields.get("disallowedTools")) or set()
+            with self.subTest(role=role):
+                if role in {"reviewer", "implementer"}:
+                    self.assertFalse({"Agent", "Task"} & disallowed)
+                    if tools is not None:
+                        self.assertIn("Agent", tools)
+                else:
+                    self.assertIsNotNone(tools, "a leaf role needs a tools allowlist")
+                    self.assertFalse({"Agent", "Task"} & tools)
+
+    def test_helper_limit_word_matches_the_code_default(self):
+        import paths
+        with tempfile.TemporaryDirectory() as home:
+            old = os.environ.get("SYNAPSE_HOME")
+            os.environ["SYNAPSE_HOME"] = home
+            try:
+                self.assertEqual(paths.settings()["agents_max_helpers"], 6)
+            finally:
+                if old is None:
+                    del os.environ["SYNAPSE_HOME"]
+                else:
+                    os.environ["SYNAPSE_HOME"] = old
+        for role in ("reviewer", "implementer"):
+            _, body = frontmatter(AGENTS / f"{role}.md")
+            with self.subTest(role=role):
+                self.assertIn("six by default", " ".join(body.split()))
+
+    def test_delegation_sections_name_the_helpers(self):
+        _, reviewer = frontmatter(AGENTS / "reviewer.md")
+        _, implementer = frontmatter(AGENTS / "implementer.md")
+        for body in (reviewer, implementer):
+            self.assertIn("## Delegation", body)
+            self.assertIn("synapse:scout", body)
+        self.assertIn("synapse:verifier", reviewer)
+        self.assertNotIn("synapse:verifier", implementer)
+
+    def test_delegation_rules_are_stated_not_only_enforced(self):
+        _, reviewer = frontmatter(AGENTS / "reviewer.md")
+        _, implementer = frontmatter(AGENTS / "implementer.md")
+        reviewer = " ".join(reviewer.split())
+        implementer = " ".join(implementer.split())
+        for text in ("Dispatch only these two", "never pass `model`",
+                     '"none found" is not evidence'):
+            self.assertIn(text, reviewer)
+        for text in ("Dispatch only `synapse:scout`", "only writer"):
+            self.assertIn(text, implementer)
+
+    def test_helper_roles_do_not_tell_helpers_to_dispatch(self):
+        for role in ("scout", "verifier", "researcher", "extractor"):
+            _, body = frontmatter(AGENTS / f"{role}.md")
+            with self.subTest(role=role):
+                self.assertNotIn("## Delegation", body)
+                self.assertNotIn("synapse:", body.replace("synapse:extractor", ""))
 
     def test_extract_session_skill_dispatches_the_extractor(self):
         skill = (ROOT / "skills" / "extract-session" / "SKILL.md").read_text(encoding="utf-8")

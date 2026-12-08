@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-gate.py — hook gates for the main session, where a reminder line was not enough.
+gate.py — hook gates for the main session (1-3) and a guard on the role agents' dispatches (4),
+where a reminder line was not enough.
 
-  synapse gate --hook   # PreToolUse (Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell), Stop
+  synapse gate --hook   # PreToolUse (Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task), Stop
 
 1. Cost-aware deny (PreToolUse). When the hands-on count of the current step
    (the nudge's count: reset by a dispatch or a new prompt) has reached
@@ -28,12 +29,47 @@ gate.py — hook gates for the main session, where a reminder line was not enoug
    Backtick code spans, fences and `>` lines are not read as prose (a role
    named in a code span still counts as the agent); negated waits do not
    count. A wording heuristic. [gate] wait_for_agents switches it.
+4. Spawn guard (PreToolUse on Agent, Task). A role sub-agent (agent_type starting
+   synapse:) may dispatch only its helpers: synapse:reviewer a synapse:scout or
+   synapse:verifier, synapse:implementer a synapse:scout, any other role none.
+   The dispatch is denied, with a reason for the sub-agent, when [agents]
+   delegate is false, when the helper is not the role's, when it sets model, or
+   when the agent has already made [agents] max_helpers (default 6) allowed
+   dispatches (0 denies all). A call is governed by its agent_type alone: an
+   agent_id that is missing or falsy (0, "") is still governed, keyed by a hash
+   of repr(agent_id); a call with no agent_type (the main session) and other
+   plugins' agents are never touched (a main thread started with `claude --agent
+   synapse:<role>` may carry agent_type and is then governed like that role). A usable session id is not needed for the
+   pair and model checks; without one only the cap count is skipped. A denied
+   dispatch does not count toward the cap, and a deny writes nothing, except that
+   a dispatch denied by the cap during a parallel wave has already appended its
+   byte, so the file can hold more bytes than max_helpers; the extra bytes
+   count against a cap raised later. When a pair or model deny is due
+   but delegation is off, the config is invalid or the cap is spent, that
+   reason is returned instead (a corrected retry would be denied anyway); the
+   call is denied either way. Allowed dispatches are counted in
+   nudge-<sid>.helpers-<agent_id>, one byte each. The count is of dispatches
+   this hook allowed, not of ones that started; it lasts the calling agent's
+   lifetime (a resumed agent keeps a spent cap); agent ids that cut to the same
+   [A-Za-z0-9_-] name share one cap; when the count cannot be written the
+   dispatch is allowed (a hook never blocks on an I/O error). A config that
+   paths.settings() rejects (an invalid value in a table it validates, or a file
+   that does not parse) denies every helper dispatch (delegation falls back to
+   off); that is what "invalid config" means in this module. On POSIX the
+   cap holds under parallel dispatches (the count is an O_APPEND write); on
+   Windows appends are not atomic, so a parallel wave can exceed the cap.
 
-[gate] enabled, min_context, checkpoint and wait_for_agents switch them; a project's
-.synapse.toml may override them. State sits next to context-<sid>.json:
-context-<sid>.gate.<n> (cleared with the count) and context-<sid>.ckpt.<level>,
-each claimed with O_EXCL so parallel hooks act once. Stdlib only. It never
-raises: on any error it prints nothing, which allows the call or the stop.
+[gate] enabled, min_context, checkpoint and wait_for_agents switch gates 1-3; [agents]
+delegate and max_helpers switch 4. A project's .synapse.toml may override the [gate]
+keys; [agents] is read from the home config.toml only. paths.settings()
+validates its tables together, so an invalid [agents] value silences the hooks that
+need a setting to act (gates 1-3 among them), like any other value it rejects or a
+config file that does not parse (doctor reports it). State sits next to
+context-<sid>.json: context-<sid>.gate.<n> (cleared with the count) and
+context-<sid>.ckpt.<level>, each claimed with O_EXCL so parallel hooks act once.
+Stdlib only. Gates 1-3 never raise: on any error they print nothing, which allows the
+call or the stop. The one exception is gate 4, which denies helper dispatch on an
+invalid config.
 """
 
 import json
@@ -43,6 +79,10 @@ import sys
 from pathlib import Path
 
 SHELLS = {"Bash", "PowerShell"}
+DISPATCH = {"Agent", "Task"}
+# Who may dispatch whom: a role sub-agent's helpers (one level of nesting).
+HELPERS = {"synapse:reviewer": ("synapse:scout", "synapse:verifier"),
+           "synapse:implementer": ("synapse:scout",)}
 # Wording heuristic, English only: the wait-for-agents ask is skipped when the message does not
 # open by calling the work finished and one sentence of its prose names both a wait and an agent,
 # a role, or its report or findings. Backtick code spans, fences and `>` lines are not read as prose.
@@ -168,7 +208,81 @@ def applies(paths, sid: str, data: dict) -> bool:
     return above(s, ctx, window)
 
 
+def _deny(reason: str) -> str:
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                              "permissionDecision": "deny",
+                                              "permissionDecisionReason": reason}})
+
+
+CONFIG_INVALID = ("Synapse: the Synapse config is invalid, so helper dispatch is off. "
+                  "Do the work yourself.")
+DELEGATE_OFF = ("Synapse: delegation is off in config ([agents] delegate = false). "
+                "Do the work yourself.")
+
+
+def _closed(paths, sid, aid):
+    """(reason, count file, limit) when no helper dispatch can succeed now: the config is invalid,
+    delegation is off, or the cap is spent (0 included). ("", file, limit) when one may; file is
+    None without a usable session id (the count is skipped). Writes nothing."""
+    try:
+        s = paths.settings()
+    except (SystemExit, Exception):
+        return CONFIG_INVALID, None, 0
+    if not s["agents_delegate"]:
+        return DELEGATE_OFF, None, 0
+    limit = s["agents_max_helpers"]
+    full = f"Synapse: helper limit reached ({limit} dispatches). Finish the work yourself."
+    if limit == 0:
+        return full, None, 0
+    if sid is None:
+        return "", None, limit
+    import nudge
+    f = nudge.agent_file(paths, sid, aid, "helpers")
+    try:
+        if f.stat().st_size >= limit:
+            return full, f, limit
+    except OSError:
+        pass
+    return "", f, limit
+
+
+def spawn_guard(paths, sid, data: dict) -> str:
+    """Deny a Synapse role agent's dispatch that is not one of its helpers (see 4 above).
+    sid is None when the session id is unusable: the cap count is then skipped."""
+    kind, ti = data.get("agent_type"), data.get("tool_input")
+    if not isinstance(kind, str) or not kind.startswith("synapse:"):
+        return ""
+    aid = data.get("agent_id")
+    ti = ti if isinstance(ti, dict) else {}
+    allowed = HELPERS.get(kind, ())
+    if not allowed:
+        return _deny(f"Synapse: {kind} dispatches no sub-agents. Do the work yourself.")
+    bad = ""
+    if not isinstance(ti.get("subagent_type"), str) or ti["subagent_type"] not in allowed:
+        bad = f"Synapse: {kind} may dispatch only {' and '.join(allowed)}. Do the rest yourself."
+    elif ti.get("model"):
+        bad = "Synapse: drop the model parameter; a helper runs on its own model."
+    reason, f, limit = _closed(paths, sid, aid)
+    if reason or bad:
+        return _deny(reason or bad)
+    if f is None:
+        return ""
+    import nudge
+    # O_APPEND returns this call's own count on POSIX, so a parallel dispatch past the limit
+    # sees a count above it. Not so on Windows (UCRT seeks then writes): a wave can exceed it.
+    try:
+        if nudge.bump(f) > limit:
+            return _deny(f"Synapse: helper limit reached ({limit} dispatches). Finish the work yourself.")
+        return ""
+    except OSError:
+        return ""
+
+
 def pre_tool(paths, sid: str, data: dict) -> str:
+    if data.get("tool_name") in DISPATCH:
+        return spawn_guard(paths, sid, data)
+    if sid is None:
+        return ""
     if data.get("agent_id"):
         return ""
     import nudge
@@ -192,10 +306,7 @@ def pre_tool(paths, sid: str, data: dict) -> str:
     won = [t for t in due if _claim(_marker(paths, sid, f"gate.{t}"))]
     if not won:
         return ""
-    reason = DENY.format(n=count, ctx=_k(ctx), cost=_k(ctx * 0.1))
-    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                              "permissionDecision": "deny",
-                                              "permissionDecisionReason": reason}})
+    return _deny(DENY.format(n=count, ctx=_k(ctx), cost=_k(ctx * 0.1)))
 
 
 def running_agent(data: dict) -> bool:
@@ -314,11 +425,13 @@ def checkpoint_ask(paths, sid: str, data: dict, s: dict, scanned=None) -> str:
 def handle(data: dict) -> str:
     sid = data.get("session_id")
     if not isinstance(sid, str) or not sid or not any(c.isalnum() for c in sid):
-        return ""
+        sid = None
     import paths
     event = data.get("hook_event_name")
-    if event == "PreToolUse":
+    if event == "PreToolUse" and (sid or data.get("tool_name") in DISPATCH):
         return pre_tool(paths, sid, data)
+    if sid is None:
+        return ""
     if event == "Stop":
         return stop(paths, sid, data)
     return ""

@@ -1,17 +1,22 @@
 import json
+import hashlib
+import multiprocessing
 import subprocess
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta
 
 from helpers import LIB, ROOT  # noqa: F401  (sets up sys.path and SYNAPSE_HOME)
 from test_continuation import Base, usage_entry, write
+from test_agents import frontmatter, tool_set
 from test_hooks import BASH
 from test_nudge import CLI, PY_SH, bind_session, make_effort
 
 import checkpoint
 import gate
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REASON_5 = ("Synapse gate: 5 hands-on calls in this step at about 270k context (each call here "
@@ -32,6 +37,23 @@ def run_gate(stdin, home, cwd=None, **env):
     cmd = [BASH, str(PY_SH), str(CLI), "gate", "--hook"] if BASH else \
         [sys.executable, str(CLI), "gate", "--hook"]
     return subprocess.run(cmd, input=data, capture_output=True, env=e, cwd=cwd)
+
+
+def spawn_worker(args):
+    """One process of the stress test: one guard call per round, all processes at the same moment."""
+    home, rounds, t0, step = args
+    os.environ["SYNAPSE_HOME"] = home
+    if str(LIB) not in sys.path:
+        sys.path.insert(0, str(LIB))
+    import gate as g
+    import paths
+    out = []
+    for r in range(rounds):
+        time.sleep(max(0.0, t0 + r * step - time.time()))
+        data = {"agent_id": f"r{r}", "agent_type": "synapse:reviewer",
+                "tool_input": {"subagent_type": "synapse:scout", "prompt": "p"}}
+        out.append(g.spawn_guard(paths, "s1", data))
+    return out
 
 
 class GateBase(Base):
@@ -73,6 +95,299 @@ class GateBase(Base):
         return self.send({"session_id": sid, "hook_event_name": event, "tool_name": tool,
                           "tool_input": {"command": "make"} if ti is None else ti,
                           "transcript_path": str(self.tr)})
+
+
+class SpawnGuardTests(GateBase):
+    def spawn(self, kind="synapse:reviewer", to="synapse:scout", aid="a1", tool="Agent", sid="s1", **ti):
+        if to is not None:
+            ti["subagent_type"] = to
+        extra = {} if kind is None else {"agent_type": kind}
+        if aid is not None:
+            extra["agent_id"] = aid
+        return self.gate(tool=tool, ti={"prompt": "p", "description": "d", **ti}, sid=sid, **extra)
+
+    def reason(self, **kw):
+        out = self.spawn(**kw)
+        self.assertIsNotNone(out)
+        self.assertEqual(set(out), {"hookSpecificOutput"})
+        h = out["hookSpecificOutput"]
+        self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "deny"))
+        self.assertTrue(h["permissionDecisionReason"].startswith("Synapse: "))
+        self.assertNotIn("\u2014", h["permissionDecisionReason"])
+        return h["permissionDecisionReason"]
+
+    def test_main_session_and_other_agents_untouched(self):
+        self.assertIsNone(self.spawn(aid=None, kind=None, to="general-purpose"))
+        self.assertIsNone(self.spawn(kind=None, to="general-purpose"))
+        self.assertIsNone(self.spawn(kind="other:thing", to="general-purpose"))
+        self.assertIsNone(self.spawn(kind="Explore", to="general-purpose"))
+        self.assertFalse(list((self.home / "state").glob("nudge-*")))
+
+    def test_allowed_helpers(self):
+        self.assertIsNone(self.spawn("synapse:reviewer", "synapse:scout"))
+        self.assertIsNone(self.spawn("synapse:reviewer", "synapse:verifier"))
+        self.assertIsNone(self.spawn("synapse:implementer", "synapse:scout"))
+
+    def test_denied_targets(self):
+        self.assertIn("synapse:scout and synapse:verifier", self.reason(to="general-purpose"))
+        self.assertIn("synapse:scout and synapse:verifier", self.reason(to=None))
+        self.assertIn("synapse:scout and synapse:verifier", self.reason(to="synapse:reviewer"))
+        self.assertIn("only synapse:scout.", self.reason(kind="synapse:implementer", to="synapse:verifier"))
+        for kind in ("synapse:scout", "synapse:verifier", "synapse:researcher"):
+            self.assertIn("dispatches no sub-agents", self.reason(kind=kind, to="synapse:scout"))
+
+    def test_task_name_is_the_same(self):
+        self.assertIsNone(self.spawn(tool="Task"))
+        self.reason(tool="Task", to="general-purpose")
+
+    def test_model_denied(self):
+        self.assertIn("drop the model parameter", self.reason(model="opus"))
+        self.assertIsNone(self.spawn(model=""))
+
+    def test_cap_and_denials_do_not_consume(self):
+        for _ in range(6):
+            self.assertIsNone(self.spawn())
+        self.assertIn("helper limit reached (6", self.reason())
+        self.assertIsNone(self.spawn(aid="a2"))   # per agent
+        self.setUp()
+        for _ in range(3):
+            self.reason(to="general-purpose")
+            self.reason(model="opus")
+        self.assertFalse(list((self.home / "state").glob("nudge-s1.helpers-*")))
+        for _ in range(6):
+            self.assertIsNone(self.spawn())
+        self.assertEqual((self.home / "state" / "nudge-s1.helpers-a1").stat().st_size, 6)
+        self.reason()
+        self.assertEqual((self.home / "state" / "nudge-s1.helpers-a1").stat().st_size, 6)
+
+    def test_settings(self):
+        self.config(WINDOW + "[agents]\ndelegate = false\n")
+        self.assertIn("[agents] delegate = false", self.reason())
+        self.config(WINDOW + "[agents]\nmax_helpers = 0\n")
+        self.assertIn("helper limit reached", self.reason())
+        self.config(WINDOW + "[agents]\nmax_helpers = 2\n")
+        self.assertIsNone(self.spawn())
+        self.assertIsNone(self.spawn())
+        self.assertIn("helper limit reached (2", self.reason())
+
+    CONFIG_INVALID = ("Synapse: the Synapse config is invalid, so helper dispatch is off. "
+                      "Do the work yourself.")
+
+    def bad_configs(self):
+        yield "max_helpers=-1", WINDOW + "[agents]\nmax_helpers = -1\n", None
+        yield "unrelated key", WINDOW + "[agents]\ndelegate = false\n[recall]\nmin_score = 2\n", None
+        yield "syntax", "[agents\n", None
+        yield "project toml", WINDOW, "[gate]\nmin_context = 5\n"
+        yield "string bool", WINDOW + '[agents]\ndelegate = "false"\n', None
+
+    def test_bad_config_denies_every_dispatch_of_a_role_with_helpers(self):
+        for name, cfg, project in self.bad_configs():
+            with self.subTest(name):
+                self.setUp()
+                self.config(cfg)
+                if project:
+                    (self.proj / ".synapse.toml").write_text(project)
+                # the config reason replaces the pair and model reasons: a retry would be denied
+                self.assertEqual(self.reason(to="general-purpose"), self.CONFIG_INVALID)
+                self.assertEqual(self.reason(model="opus"), self.CONFIG_INVALID)
+                self.assertEqual(self.reason(), self.CONFIG_INVALID)
+                self.assertEqual(self.reason(kind="synapse:implementer"), self.CONFIG_INVALID)
+                # a role with no helpers keeps its own reason
+                self.assertIn("dispatches no sub-agents", self.reason(kind="synapse:scout"))
+                self.assertFalse(list((self.home / "state").glob("nudge-s1.helpers-*")))
+                # the main session and other plugins' agents print nothing
+                self.assertIsNone(self.spawn(aid=None, kind=None, to="general-purpose"))
+                self.assertIsNone(self.spawn(kind="other:thing", to="general-purpose"))
+
+    def test_closed_reason_wins_over_pair_and_model_reasons(self):
+        cases = [("delegate off", "[agents]\ndelegate = false\n", "[agents] delegate = false"),
+                 ("max_helpers 0", "[agents]\nmax_helpers = 0\n", "helper limit reached (0"),
+                 ("both", "[agents]\ndelegate = false\nmax_helpers = 0\n", "[agents] delegate = false")]
+        for name, cfg, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.config(WINDOW + cfg)
+                for kw in (dict(to="general-purpose"), dict(to=None), dict(model="opus"),
+                           dict(kind="synapse:implementer", to="synapse:verifier"), dict()):
+                    self.assertIn(want, self.reason(**kw), kw)
+                self.assertIn("dispatches no sub-agents", self.reason(kind="synapse:scout"))
+                self.assertFalse(list((self.home / "state").glob("nudge-s1.helpers-*")))
+
+    def test_spent_cap_reason_wins_only_for_the_spent_agent(self):
+        self.config(WINDOW + "[agents]\nmax_helpers = 2\n")
+        self.assertIsNone(self.spawn())
+        self.assertIsNone(self.spawn())
+        self.assertIn("helper limit reached (2", self.reason(to="general-purpose"))
+        self.assertIn("helper limit reached (2", self.reason(model="opus"))
+        self.assertIn("synapse:scout and synapse:verifier", self.reason(aid="a2", to="general-purpose"))
+        self.assertIn("drop the model parameter", self.reason(aid="a2", model="opus"))
+        self.assertEqual((self.home / "state" / "nudge-s1.helpers-a1").stat().st_size, 2)
+        self.assertFalse((self.home / "state" / "nudge-s1.helpers-a2").exists())
+
+    def test_bad_config_silences_the_hands_on_gate_as_before(self):
+        # the existing convention for any config error, an [agents] value included: the hook is silent
+        self.config(WINDOW + "[agents]\nmax_helpers = -1\n")
+        self.set_count(5)
+        self.assertIsNone(self.gate())
+
+    def test_falsy_and_missing_agent_ids_are_governed(self):
+        for aid in (0, "", False, None):
+            with self.subTest(aid=aid):
+                self.setUp()
+                state = self.home / "state"
+                self.assertIn("synapse:scout and synapse:verifier", self.reason(aid=aid, to="general-purpose"))
+                self.assertIn("drop the model parameter", self.reason(aid=aid, model="opus"))
+                for _ in range(6):
+                    self.assertIsNone(self.spawn(aid=aid))
+                self.assertIn("helper limit reached (6", self.reason(aid=aid))
+                h = hashlib.sha256(repr(aid).encode()).hexdigest()[:16]
+                self.assertEqual((state / f"nudge-s1.helpers-h-{h}").stat().st_size, 6)
+
+    def test_agent_id_null_is_governed_like_missing(self):
+        out = self.gate(tool="Agent", agent_id=None, agent_type="synapse:reviewer",
+                        ti={"subagent_type": "general-purpose", "prompt": "p"})
+        self.assertIsNotNone(out)
+
+    def test_main_session_real_input_prints_and_writes_nothing(self):
+        # verified live: neither agent_id nor agent_type present
+        for ti in ({"subagent_type": "general-purpose", "prompt": "p"},
+                   {"subagent_type": "general-purpose", "prompt": "p", "model": "opus"}):
+            self.assertIsNone(self.gate(tool="Agent", ti=ti))
+        self.assertIsNone(self.gate(tool="Agent", agent_id=None,
+                                    ti={"subagent_type": "general-purpose", "prompt": "p"}))
+        self.assertFalse(list((self.home / "state").glob("nudge-*")))
+
+    def test_unusable_session_id_still_checks_pair_and_model(self):
+        for sid in ("", "///", "--", 5, None):
+            with self.subTest(sid=sid):
+                self.setUp()
+                ev = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "agent_id": "a1",
+                      "agent_type": "synapse:reviewer", "cwd": str(self.proj)}
+                if sid is not None:
+                    ev["session_id"] = sid
+
+                def call(**ti):
+                    r = run_gate({**ev, "tool_input": {"prompt": "p", **ti}}, self.home, cwd=self.dir)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    t = r.stdout.decode().strip()
+                    return json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t else None
+
+                self.assertIn("synapse:scout and synapse:verifier", call(subagent_type="general-purpose"))
+                self.assertIn("drop the model parameter", call(subagent_type="synapse:scout", model="opus"))
+                for _ in range(10):   # no file can be named, so no cap: allowed, nothing written
+                    self.assertIsNone(call(subagent_type="synapse:scout"))
+                self.assertFalse(list((self.home / "state").glob("nudge-*")))
+                self.config(WINDOW + "[agents]\ndelegate = false\n")
+                self.assertIn("delegation is off", call(subagent_type="synapse:scout"))
+                self.config(WINDOW + "[agents]\nmax_helpers = 0\n")
+                self.assertIn("helper limit reached (0", call(subagent_type="synapse:scout"))
+                # the main session and other hooks stay silent without a session id
+                for tool, ti in (("Bash", {"command": "make"}),
+                                 ("Agent", {"subagent_type": "general-purpose"})):
+                    r = run_gate({"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "",
+                                  "tool_input": ti}, self.home, cwd=self.dir)
+                    self.assertEqual(r.stdout, b"")
+
+    def test_hostile_agent_id(self):
+        state = self.home / "state"
+        self.assertIsNone(self.spawn(aid="../../x"))
+        self.assertEqual((state / "nudge-s1.helpers-x").stat().st_size, 1)
+        self.assertIsNone(self.spawn(aid="x" * 500))
+        long = [f for f in state.iterdir() if f.name.startswith("nudge-s1.helpers-xx")]
+        self.assertEqual([len(f.name) - len("nudge-s1.helpers-") for f in long], [64])
+        self.assertIsNone(self.spawn(aid="a/b\\c"))
+        self.assertEqual((state / "nudge-s1.helpers-abc").stat().st_size, 1)
+        inside = {f for f in state.iterdir()}
+        outside = [f for f in self.dir.rglob("*") if f.is_file() and f.parent != state
+                   and f.name not in ("config.toml", "t.jsonl")]
+        self.assertEqual(outside, [])
+        self.assertEqual(len(inside), 3)
+        self.assertFalse((self.dir / "x").exists())
+
+    def test_ids_with_nothing_usable_are_capped_by_hash(self):
+        for aid in (7, True, "///", "\u00e9\u00e8"):
+            with self.subTest(aid=aid):
+                self.setUp()
+                state = self.home / "state"
+                for _ in range(6):
+                    self.assertIsNone(self.spawn(aid=aid))
+                self.assertIn("helper limit reached (6", self.reason(aid=aid))
+                h = hashlib.sha256(repr(aid).encode()).hexdigest()[:16]
+                self.assertEqual((state / f"nudge-s1.helpers-h-{h}").stat().st_size, 6)
+        self.assertIsNone(self.spawn(aid=8))   # another id has its own cap
+
+    def test_implementer_cap(self):
+        for _ in range(6):
+            self.assertIsNone(self.spawn("synapse:implementer"))
+        self.assertIn("helper limit reached (6", self.reason(kind="synapse:implementer"))
+
+    def test_agent_type_variants_are_not_synapses(self):
+        for kind in ("reviewer", "Synapse:reviewer", "other:reviewer", None, 5, ["synapse:reviewer"]):
+            with self.subTest(kind=kind):
+                self.assertIsNone(self.spawn(kind=kind, to="general-purpose"))
+        self.assertFalse(list((self.home / "state").glob("nudge-*")))
+
+    def test_main_session_dispatch_leaves_the_hands_on_state(self):
+        self.set_count(5)
+        marker = self.home / "state" / "nudge-s1.gate.5"
+        marker.write_bytes(b"x")
+        before = {f.name: f.read_bytes() for f in (self.home / "state").iterdir()}
+        self.assertIsNone(self.gate(tool="Agent", ti={"prompt": "p", "subagent_type": "general-purpose"}))
+        self.assertEqual({f.name: f.read_bytes() for f in (self.home / "state").iterdir()}, before)
+
+    @unittest.skipIf(sys.platform == "win32",
+                     "UCRT emulates O_APPEND as seek-then-write, so counts may race; a parallel wave can exceed the cap")
+    def test_twelve_parallel_dispatches_allow_exactly_six(self):
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent",
+              "agent_id": "a1", "agent_type": "synapse:reviewer", "cwd": str(self.proj),
+              "tool_input": {"subagent_type": "synapse:scout", "prompt": "p"}}
+        with ThreadPoolExecutor(12) as ex:
+            runs = list(ex.map(lambda _: run_gate(ev, self.home, cwd=self.dir), range(12)))
+        outs = [r.stdout.decode().strip() for r in runs]
+        self.assertTrue(all(r.returncode == 0 for r in runs))
+        self.assertEqual(sum(1 for o in outs if not o), 6)
+        self.assertEqual(sum(1 for o in outs if "helper limit reached" in o), 6)
+
+    @unittest.skipIf(sys.platform == "win32", "UCRT emulates O_APPEND as seek-then-write")
+    def test_stress_parallel_guard_calls_allow_exactly_the_cap(self):
+        workers, rounds, step = 16, 25, 0.15
+        t0 = time.time() + 4   # the processes import first, then wait for the same moment
+        with multiprocessing.get_context("spawn").Pool(workers) as pool:
+            got = pool.map(spawn_worker, [(str(self.home), rounds, t0, step)] * workers)
+        for r in range(rounds):
+            outs = [g[r] for g in got]
+            self.assertEqual(sum(1 for o in outs if not o), 6, f"round {r}")
+            self.assertEqual(sum(1 for o in outs if "helper limit reached" in o), workers - 6, f"round {r}")
+
+    def test_helpers_are_leaves_by_the_agent_files(self):
+        agents = ROOT / "agents"
+        self.assertFalse(set(gate.HELPERS) & {h for v in gate.HELPERS.values() for h in v})
+
+        def can_dispatch(role):
+            fields, _ = frontmatter(agents / f"{role}.md")
+            tools = tool_set(fields.get("tools"))
+            off = tool_set(fields.get("disallowedTools")) or set()
+            if tools is not None:
+                return bool({"Agent", "Task"} & tools)
+            return not ({"Agent", "Task"} & off)
+
+        for kind, helpers in gate.HELPERS.items():
+            self.assertTrue(can_dispatch(kind.split(":")[1]), kind)
+            for h in helpers:
+                fields, _ = frontmatter(agents / f"{h.split(':')[1]}.md")
+                self.assertIsNotNone(tool_set(fields.get("tools")), h)
+                self.assertFalse(can_dispatch(h.split(":")[1]), h)
+        keys = {k.split(":")[1] for k in gate.HELPERS}
+        for f in sorted(agents.glob("*.md")):
+            if f.stem not in keys:
+                self.assertFalse(can_dispatch(f.stem), f.name)
+
+    def test_hooks_json_registers_agent_matcher(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        agent = [h for h in hooks if h.get("matcher") == "Agent|Task"]
+        self.assertEqual(len(agent), 1)
+        shell = [h for h in hooks if h.get("matcher", "").startswith("Edit|")][0]
+        self.assertEqual(agent[0]["hooks"], shell["hooks"])
 
 
 class PreToolTests(GateBase):

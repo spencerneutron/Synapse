@@ -1,5 +1,5 @@
 """
-nudge.py — hook-time reminders for the main session, in one process.
+nudge.py — hook-time reminders for the main session (1-6) and the reviewer's helper line (7), in one process.
 
   synapse nudge --hook   # PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart
 
@@ -10,9 +10,9 @@ nudge.py — hook-time reminders for the main session, in one process.
    one line telling the main session to brief the rest to a role. Synapse's own
    CLI calls and edits under .claude-work/ are not counted. A dispatch (Agent,
    Task) or a new prompt resets the count (and re-arms gate.py's deny); calls
-   made inside a sub-agent (hook input has agent_id) are ignored. When the
-   context is at or above [gate] min_context, gate.py denies the next call
-   instead and this line is not printed.
+   made inside a sub-agent (hook input has agent_id) are ignored, except by 7.
+   When the context is at or above [gate] min_context, gate.py denies the next
+   call instead and this line is not printed.
 2. Context nudge. After each matched tool call (Bash, PowerShell, Edit, Write,
    MultiEdit, NotebookEdit, Agent, Task; Read, Grep and MCP calls do not run
    the hook) it reads the transcript tail and, at 60%
@@ -40,11 +40,19 @@ nudge.py — hook-time reminders for the main session, in one process.
    the session's binding active and says so once when its effort was closed.
    A write to an open effort's PLAN.md, EXECUTION.md or NOTES.md binds a
    session that is on none. Every step is silent on error.
+7. Reviewer helper nudge. Inside a synapse:reviewer sub-agent (agent_type), when
+   [agents] delegate is true and max_helpers and [nudge] calls are above 0, it
+   counts that agent's own Bash and PowerShell calls (Synapse CLI calls
+   excepted) in nudge-<sid>.shells-<agent_id>. At twice and four times
+   [nudge] calls it adds one line suggesting synapse:scout or synapse:verifier;
+   the agent's own dispatch (Agent, Task) resets the count. Other sub-agents get
+   no line. gate.py's spawn guard bounds what the reviewer may dispatch.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -102,7 +110,9 @@ def prune(paths, sid: str) -> None:
     now = time.time()
     for f in state.glob("nudge-*"):
         try:
-            if f == own or now - f.stat().st_mtime > STALE_S:
+            if f == own or (now - f.stat().st_mtime > STALE_S
+                            and not f.name.startswith((own.stem + ".helpers-",
+                                                       own.stem + ".shells-"))):
                 f.unlink()
         except OSError:
             pass
@@ -129,6 +139,68 @@ def prune(paths, sid: str) -> None:
                 f.unlink()
         except OSError:
             pass
+
+
+def agent_file(paths, sid: str, aid, kind: str) -> Path:
+    """State file of one sub-agent, beside the session's nudge state (pruned with it). The id is
+    untrusted input: it is cut to [A-Za-z0-9_-], 64 characters; an id that is not a string or
+    leaves nothing is keyed by a short hash, h-<hex>, so it still gets its own count."""
+    safe = ""
+    if isinstance(aid, str):
+        safe = "".join(c for c in aid if (c.isascii() and c.isalnum()) or c in "-_")[:64]
+    if not safe:
+        safe = "h-" + hashlib.sha256(repr(aid).encode()).hexdigest()[:16]
+    p = paths.nudge_state(sid)
+    return p.with_name(f"{p.stem}.{kind}-{safe}")
+
+
+def bump(path: Path) -> int:
+    """Append one byte; the size after it (this call's own count, even under parallel hooks)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, b".")
+        return os.lseek(fd, 0, os.SEEK_CUR)
+    finally:
+        os.close(fd)
+
+
+REVIEWER = "synapse:reviewer"
+HELPER_LINE = ("Synapse: {n} shell calls in a row in this review. If you have the Agent tool and "
+               "sweeps or test runs remain, brief a helper that runs on a cheaper model than yours: "
+               "synapse:scout (Haiku) for inventories and searches, synapse:verifier (Sonnet) for test "
+               "runs. Keep the judgment here.")
+
+
+def helper_line(paths, sid: str, data: dict) -> str:
+    """Inside a synapse:reviewer: a line at 2x and 4x [nudge] calls shell calls with no dispatch."""
+    if data.get("agent_type") != REVIEWER:
+        return ""
+    s = paths.settings()
+    n = s["nudge_calls"]
+    if not s["agents_delegate"] or n == 0 or s["agents_max_helpers"] == 0:
+        return ""
+    tool = data.get("tool_name")
+    f = agent_file(paths, sid, data.get("agent_id"), "shells")
+    if tool in DISPATCH:
+        if data.get("hook_event_name") == "PostToolUse":   # a failed dispatch is not a dispatch
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    elif tool in SHELLS:
+        if exempt(tool, data.get("tool_input")):
+            return ""
+        count = bump(f)
+        if count in (2 * n, 4 * n):
+            try:
+                if agent_file(paths, sid, data.get("agent_id"), "helpers").stat().st_size \
+                        >= s["agents_max_helpers"]:
+                    return ""   # the guard would deny what the line suggests
+            except OSError:
+                pass
+            return HELPER_LINE.format(n=count)
+    return ""
 
 
 def count_call(paths, sid: str) -> int:
@@ -240,7 +312,10 @@ def handle(data: dict) -> str:
         if event == "PostToolUse":
             bind_from_edit(paths, data)
         if data.get("agent_id"):
-            return ""
+            try:
+                return emit(event, helper_line(paths, sid, data))
+            except Exception:
+                return ""
         first = dispatch_line(paths, sid, data)
         try:
             second = continuation.context_nudge(paths, sid, data)

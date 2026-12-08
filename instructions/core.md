@@ -93,7 +93,7 @@ Prefer Synapse's role agents, which carry the rules for their job:
 | `synapse:implementer` | One planned change, validated | Sonnet | Yes — one writer per set of files |
 | `synapse:verifier` | Check claims against evidence; run tests | Sonnet | No |
 | `synapse:researcher` | Answer a question from code, docs, or the web, with sources | Sonnet | No |
-| `synapse:reviewer` | Adversarial review of a change or plan | Inherits yours | No |
+| `synapse:reviewer` | Adversarial review of a change or plan | Inherits yours; hands sweeps to scout, test runs to verifier | No |
 | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
 
 - The main session conducts: dialogue, decisions, the planning files,
@@ -107,6 +107,11 @@ Prefer Synapse's role agents, which carry the rules for their job:
   failing command, the done condition, and an attempt limit; read its
   report, not the logs.
 - Independent briefs run as a wave.
+- Role agents do not nest, except that the reviewer may dispatch scout and
+  verifier and the implementer scout; inside Synapse's role agents a Synapse
+  hook denies the rest. Do not
+  brief a role to spawn agents beyond that, and do not pre-run a reviewer's
+  sweeps for it.
 - Brief every agent: goal, files, what done looks like, what is ruled out. A
   `general-purpose` agent sees only its brief, so include the rules it needs:
   smallest change, run path, expected outcome, failure signal.

@@ -18,7 +18,9 @@ class DoctorAgentModelsTests(unittest.TestCase):
             (t / "proj").mkdir()
             (t / "home" / "settings.json").write_text(json.dumps({"env": settings_env}))
             rep = doctor.Report()
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_SUBAGENT_MODEL")}
+            clean = {k: v for k, v in os.environ.items()
+                     if not k.startswith("CLAUDE_CODE_SUBAGENT_MODEL")
+                     and k != "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"}   # it adds its own row (2.10.0)
             with mock.patch.dict(os.environ, clean, clear=True), mock.patch.dict(os.environ, env), \
                     mock.patch.object(doctor, "claude_dir", return_value=t / "home"), \
                     mock.patch.object(doctor, "MANAGED_SETTINGS", {}):
@@ -51,7 +53,9 @@ class DoctorAgentModelsTests(unittest.TestCase):
             (t / "proj" / ".claude" / "settings.json").write_text(json.dumps({"env": {
                 "CLAUDE_CODE_SUBAGENT_MODEL": "opus"}}))
             rep = doctor.Report()
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_SUBAGENT_MODEL")}
+            clean = {k: v for k, v in os.environ.items()
+                     if not k.startswith("CLAUDE_CODE_SUBAGENT_MODEL")
+                     and k != "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"}
             with mock.patch.dict(os.environ, clean, clear=True), \
                     mock.patch.object(doctor, "claude_dir", return_value=t / "home"), \
                     mock.patch.object(doctor, "MANAGED_SETTINGS", {}):

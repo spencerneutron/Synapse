@@ -28,7 +28,10 @@ Synapse gives every session are in `instructions/`, not here.
 - **Agents:** sub-agents never see `instructions/`; put the rules a role needs
   in its body. Allowlist tools with a Bash fallback for search (some Claude
   Code builds ship no Grep/Glob). Plugin agents ignore `permissionMode`,
-  `hooks`, and `mcpServers`.
+  `hooks`, and `mcpServers`. Only reviewer and implementer carry the Agent
+  tool; `gate.py`'s `HELPERS` table is the single list of who may dispatch
+  whom, and a new pair needs a row there, the role body, `core.md`, and
+  `tests/test_agents.py`.
 - **Skills call the CLI** (`synapse …`), never script paths. Name new skills
   without a `synapse-` prefix; the plugin namespaces them.
 - **Non-destructive:** nothing may write outside the Synapse home, the
@@ -122,6 +125,9 @@ headless sessions with this repo as the plugin (about $0.30 per run). Run the
 CLI against a throwaway home: `SYNAPSE_HOME=$(mktemp -d) bin/synapse setup`.
 `tools/live-check-compact.sh --yes` checks what survives auto-compaction
 (about $0.55 per run).
+`tools/live-check-nesting.sh --yes` checks a role agent's helper dispatch and the
+spawn guard against a live session (about $0.20 per run, capped at $1, measured 2026-12-08; a role that declines a forbidden dispatch by its own rule is reported as HELD;
+`--grade <folder>` re-grades a kept run for free).
 
 ## Release
 

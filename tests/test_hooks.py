@@ -153,7 +153,7 @@ class HooksJsonShapeTests(unittest.TestCase):
         shape = re.compile(r'^bash "R/[^"]+"( [^$`;&|<>=\s"]+)*( "R/[^"]+")?( [^$`;&|<>=]*)?$')
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         cmds = [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
-        self.assertEqual(len(cmds), 15)
+        self.assertEqual(len(cmds), 16)
         for c in cmds:
             with self.subTest(command=c):
                 # Only ${CLAUDE_PLUGIN_ROOT} may appear; no VAR=value prefix.
