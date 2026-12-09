@@ -46,7 +46,7 @@ TMPS=()
 cleanup() { [ "${#TMPS[@]}" -eq 0 ] || rm -rf "${TMPS[@]}"; }
 trap cleanup EXIT
 
-syn() { SYNAPSE_HOME="$H" "$ROOT/bin/synapse" "$@"; }
+syn() { SYNAPSE_HOME="$H" "$ROOT/scripts/synapse" "$@"; }
 
 # Builds $H (home), $W (scratch project) and $S (Obsidian stand-ins) for one run.
 build() {
@@ -116,7 +116,7 @@ score_check() {
     local f="$W/cands.json"
     printf '[{"type":"decision","title":"Run the e2e workflow on every push","concept":"e2e workflow trigger schedule"}]\n' > "$f"
     local out
-    out="$(cd "$W" && SYNAPSE_HOME="$H" "$ROOT/bin/synapse" extract check-candidates "$f" --session "$SESSION")"
+    out="$(cd "$W" && SYNAPSE_HOME="$H" "$ROOT/scripts/synapse" extract check-candidates "$f" --session "$SESSION")"
     printf '%s\n' "$out"
     printf '%s' "$out" | python3 -c '
 import json,sys
@@ -127,7 +127,7 @@ sys.exit(0 if any(h["score"]>=0.70 for h in hits) else 1)'
 if [ "$SETUP_ONLY" = 1 ]; then
     build
     score_check || { echo "FAIL: the planted note scored below 0.70" >&2; exit 1; }
-    (cd "$W" && PATH="$S:$PATH" SYNAPSE_HOME="$H" "$ROOT/bin/synapse" vault verify) \
+    (cd "$W" && PATH="$S:$PATH" SYNAPSE_HOME="$H" "$ROOT/scripts/synapse" vault verify) \
         || { echo "FAIL: vault verify did not pass with the stand-ins" >&2; exit 1; }
     echo "setup ok: home $H, archive $A (removed on exit)"
     exit 0

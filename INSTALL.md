@@ -57,6 +57,7 @@ from the folder where the user usually starts Claude Code.
 | Working files a repo would commit | `git check-ignore -q .claude-work/current/PLAN.md; echo $?` inside a repo (`1` means not ignored; probe `.claude-work/efforts/x/PLAN.md` too when `.claude-work/efforts/` exists) | Suggest adding `.claude-work/` to that repo's `.gitignore` (ask first) |
 | Effort folders that look broken | `synapse doctor` (the `efforts` row): a folder under `.claude-work/efforts/` with no readable `effort.json`, or a close claim older than an hour | Report it; fix with the user's OK. Synapse never deletes an effort folder |
 | Another plugin named `synapse` (the life-sciences Synapse.org connector wrapper) | `grep -n 'synapse@' ~/.claude/settings.json ~/.claude/plugins/installed_plugins.json 2>/dev/null` | Anything other than `synapse@synapse` shares the `/synapse:` namespace. Uninstall it with `claude plugin uninstall synapse@<marketplace>` (removed upstream on 2026-10-23; the Synapse.org connector is available directly), ask first. `synapse doctor` reports it |
+| Other hooks that write to `CLAUDE_ENV_FILE` (Windows) | Look in settings hooks and the script files they name, the `hooks/` folders of other enabled plugins, and `echo $CLAUDE_ENV_FILE`; a grep of settings files alone is not enough | Synapse adds a PATH line to that file; PowerShell-tool commands receive the file's variables only when every line is a plain assignment, so they may lose what other hooks write there. Bash-tool commands still get all of them. `synapse doctor` (the `env-file` row) checks these places by text search, so a clean row is not proof |
 | An earlier v1.6+ install (its `config.toml`) | `ls ~/.claude/synapse/config.toml 2>/dev/null` | Setup reuses it and never overwrites it |
 
 Summarize what you found, then *ask* whether to continue.
@@ -363,6 +364,7 @@ background sync off.
 | A folder team's synced folder | `Decisions/`, `Patterns/`, `Facts/`, `Retracted/`, `.synapse-team.toml` | `synapse shared init`, `/synapse:share`, `synapse shared retract` |
 | `<project>/.claude-work/current/` | `PLAN.md`, `EXECUTION.md` (a project that already has them, or when `synapse` cannot run) | The agent, during structured work |
 | `<project>/.claude-work/efforts/<slug>/` | `effort.json`, `PLAN.md`, `EXECUTION.md`, `NOTES.md` (the default for new planning) | `synapse effort`, and the agent during structured work |
+| `~/.claude/session-env/<session id>/` | One line, `export PATH="<plugin>/scripts:$PATH"`, in the session env file Claude Code names in `$CLAUDE_ENV_FILE` (skipped when it is already the file's last line), so `synapse` works as a bare command in Bash-tool commands | The SessionStart hook |
 | The store's notes vault | `Sessions/`, `Decisions/`, `Patterns/`, `Facts/`, `Projects/` notes | `/synapse:extract-session` |
 
 `~/.claude/synapse/` moves with `CLAUDE_CONFIG_DIR`, or anywhere with
@@ -413,8 +415,9 @@ too.
 |---------|-------|-----|
 | Rules do not load in a new session | Plugin disabled, `disableAllHooks`, or managed hooks only | `claude plugin list`; `/synapse:doctor` |
 | `synapse: no Python 3.11+ found` | No suitable interpreter on `PATH` | macOS: `brew install python`; Windows: python.org installer, not the Microsoft Store |
-| `CantActivateDocumentInPipeline` from `synapse` (Windows) | `synapse` was run from PowerShell; `bin/synapse` is a Bash script with no extension, so PowerShell treats it as a document | Run it from the Bash tool (Git Bash) |
+| `CantActivateDocumentInPipeline` from `synapse` (Windows) | `synapse` was run from PowerShell; `scripts/synapse` is a Bash script with no extension, so PowerShell treats it as a document | Run it from the Bash tool (Git Bash) |
 | Hooks are slow or time out, mostly on Windows | Every hook starts bash and Python; antivirus scanning and a loaded machine make each start slow | `synapse doctor` (the `hook-launch` row) shows the time per start. Exclude the Python and bash programs from real-time scanning, and install Python from python.org instead of the Microsoft Store |
+| `synapse: command not found` | The session started before the install or update, or the surface does not apply the session env file | Start a new session, then `/synapse:doctor` (the `cli-path` row) for the by-path form: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/synapse" doctor` (inside the doctor skill) |
 | `error: DB not found` from recall | Setup has not run for this store | `/synapse:setup` |
 | `cannot reach Ollama` | Ollama is not running | `ollama serve` |
 | A team's notes never arrive | The background sync fails (credentials, network) | `synapse shared sync <team>` shows the git error; `/synapse:doctor` lists each team |

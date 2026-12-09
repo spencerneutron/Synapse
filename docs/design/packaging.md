@@ -23,7 +23,7 @@ code.claude.com/docs and the plugins installed on the author's Mac
 |--------|-------|-------|---------|
 | Copy files into a workspace root (v1.5) | Works inside that one folder | Depends on placement and cwd-relative paths; same-named skills overwrite; no update or uninstall path | Replace |
 | Copy files into `~/.claude/` (skills, rules, hooks) | Global | Edits the user's `settings.json` hooks; un-namespaced skills collide; no versioning | No |
-| **Plugin + own marketplace** | Namespaced skills (`/synapse:recall`), hooks that merge with the user's, `bin/` on the Bash `PATH`, versioned updates, `claude plugin install/uninstall` an agent can run, private-repo access through the user's git credentials, claude.ai org distribution later | No always-on instruction file; `SessionStart` context is capped at 10,000 characters per string | **Adopt** |
+| **Plugin + own marketplace** | Namespaced skills (`/synapse:recall`), hooks that merge with the user's, a `PATH` entry for the CLI (a `scripts/` folder the SessionStart hook prepends in the session env file), versioned updates, `claude plugin install/uninstall` an agent can run, private-repo access through the user's git credentials, claude.ai org distribution later | No always-on instruction file; `SessionStart` context is capped at 10,000 characters per string | **Adopt** |
 | MCP server for memory | Recall and extract as tools usable outside Claude Code; the natural transport for a shared store | Larger surface; not needed for single-user | V2, bundled in the same plugin |
 
 Same pattern in the wild: Cloudflare's skills repo is both the plugin and its
@@ -37,7 +37,7 @@ bootstraps a Python dependency from one.
 
 | Artifact | Location | Owner | On uninstall |
 |----------|----------|-------|--------------|
-| Skills, hooks, `bin/synapse`, Python package, instruction text | `~/.claude/plugins/cache/synapse/synapse/<version>/` | Claude Code | Removed |
+| Skills, hooks, `scripts/synapse`, Python package, instruction text | `~/.claude/plugins/cache/synapse/synapse/<version>/` | Claude Code | Removed |
 | Always-on rules | Injected each session (startup, resume, clear, compact) by `SessionStart`: one handler for the core rules, one for the OS-detected platform profile | Plugin | Stop loading |
 | Config, stores (archive + `vectors.db`), venv | `~/.claude/synapse/` (respects `CLAUDE_CONFIG_DIR`) | Synapse | **Kept** — user data |
 | Vault | The Obsidian vault named in config (default `Synapse`) | User | Kept |
@@ -146,7 +146,7 @@ never an edit. `migrate` copies; it never moves or deletes.
 .claude-plugin/          plugin.json (version, userConfig-free), marketplace.json ("source": "./")
 instructions/            core.md, platform-macos.md, platform-windows.md (each < 10,000 chars, CI-checked)
 hooks/                   hooks.json, session_start.sh, context/*.json, emission_check.py, emission_patterns.json
-bin/synapse              CLI on the Bash PATH: where, setup, doctor, archive, recall, extract, vault, backfill, migrate
+scripts/synapse          CLI on the Bash PATH (prepended by the SessionStart hook): where, setup, doctor, archive, recall, extract, vault, backfill, migrate
 lib/py.sh                Python launcher (see below)
 lib/synapse/             config resolver + the four v1.5 scripts as modules (no cwd-relative paths)
 skills/                  the seven v1.5 skills + setup + doctor

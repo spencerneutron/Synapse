@@ -32,7 +32,7 @@ SUPERSEDED = [("Retry webhooks with exponential backoff", "Webhooks get three fi
 
 def synapse(home: Path, *args: str) -> None:
     env = {**os.environ, "SYNAPSE_HOME": str(home)}
-    subprocess.run([str(ROOT / "bin" / "synapse"), *args], env=env, check=True,
+    subprocess.run([str(ROOT / "scripts" / "synapse"), *args], env=env, check=True,
                    stdout=subprocess.DEVNULL)
 
 

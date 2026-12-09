@@ -11,7 +11,7 @@ Synapse gives every session are in `instructions/`, not here.
 | `.claude-plugin/` | Plugin manifest (version lives here) and the marketplace manifest |
 | `instructions/` | Always-on rules, injected by the SessionStart hook |
 | `hooks/` | `hooks.json`, `session_start.sh`, prebuilt `context/*.json`, the Stop hook and its patterns |
-| `bin/synapse` | CLI entry on the Bash PATH; runs `lib/synapse/cli.py` through `lib/py.sh` |
+| `scripts/synapse` | CLI entry; runs `lib/synapse/cli.py` through `lib/py.sh`. The SessionStart hook prepends `scripts/` to the session's PATH (see Non-destructive); `scripts/` holds only `synapse`, because every file there becomes a command |
 | `lib/synapse/` | `paths.py` (all location logic), the memory pipeline, setup, doctor, archive, migrate, and the hook commands (`nudge`, `gate`, `continuation`, `autocompact`) |
 | `skills/` | Plugin skills, invoked as `/synapse:<name>` |
 | `agents/` | Role sub-agents, invoked as `subagent_type: synapse:<role>`; each body carries its own rules |
@@ -38,7 +38,21 @@ Synapse gives every session are in `instructions/`, not here.
 - **Skills call the CLI** (`synapse …`), never script paths. Name new skills
   without a `synapse-` prefix; the plugin namespaces them.
 - **Non-destructive:** nothing may write outside the Synapse home, the
-  project's working files, the vault, or a team's notes folder. New overlap
+  project's working files, the vault, or a team's notes folder. One stated
+  exception: the SessionStart hook appends one `export PATH="<plugin>/scripts:$PATH"`
+  line to the session env file named in `$CLAUDE_ENV_FILE`
+  (`~/.claude/session-env/<session id>/`), unless the file's last non-empty
+  line is already that line, so the bare `synapse` command works in
+  Bash-tool commands. It writes only to a new file or a regular file that is
+  not a symlink, and skips a plugin path containing `:` or a newline. The
+  line is a prepend, and the last line written wins: a resumed session after
+  an update holds the old and the new line, and the new CLI must come first.
+  This holds inside one env file only: Claude Code (seen in 2.1.314) names a
+  hook's env file by the hook's position among the session's SessionStart
+  hooks and reads the files in ascending order, so if Synapse's position drops
+  across an update in a resumed session the old line is read last. A test keeps
+  the `core` call first among Synapse's SessionStart hooks.
+  New overlap
   risks get a check in `lib/synapse/doctor.py` and a row in INSTALL.md's
   preflight table.
 - **Store schema:** a change to `vectors.db` bumps `extract.SCHEMA_VERSION`
@@ -67,12 +81,8 @@ python3 tools/build_context.py --check
 ```
 
 ```bash
-tools/validate-plugin.sh
+claude plugin validate . --strict
 ```
-
-This runs `claude plugin validate . --strict` and allows one known warning (CLI
-2.1.337+ warns about files in `bin/`). Moving `bin/synapse` is planned; the
-exception goes when it moves.
 
 Try the plugin without installing it: `claude --plugin-dir .`.
 
@@ -119,15 +129,30 @@ outcome, hints-on home against hints-off home. The `slice-e` case needs
 `build_eval_home.py <dir> --triggers on --team`, and the `hard` cases
 `--triggers on --hard`. A memory case must be winnable from a hint's
 200-character snippet; after a retrieval change, re-probe its prompt with
-`SYNAPSE_HOME=<home> bin/synapse recall-hint --prompt "..."`.
+`SYNAPSE_HOME=<home> scripts/synapse recall-hint --prompt "..."`.
 
-Eval sessions cannot run the `synapse` CLI (the plugin's `bin/` is not on
-their PATH, and their sandbox blocks the Synapse home), so a CLI-driven skill
+Eval sessions cannot run the `synapse` CLI (their sandbox blocks the Synapse
+home; whether the hook's PATH line reaches them is not known), so a CLI-driven skill
 is checked live instead: `tools/live-check-share.sh --yes <team home>` runs
 headless sessions with this repo as the plugin (about $0.30 per run). Run the
-CLI against a throwaway home: `SYNAPSE_HOME=$(mktemp -d) bin/synapse setup`.
+CLI against a throwaway home: `SYNAPSE_HOME=$(mktemp -d) scripts/synapse setup`.
 `tools/live-check-compact.sh --yes` checks what survives auto-compaction
 (about $0.55 per run).
+`tools/live-check-path.sh --yes` builds a throwaway plugin in a folder whose
+path has a space, around a byte copy of `hooks/session_start.sh`, with a probe
+command as the only file in its `scripts/`; six turns (a control with the write
+disabled, which must fail, then main session, sub-agent, resume and after
+compaction), worst case $5.25 (five turns capped at $0.75, the compaction turn
+at $1.50); measured $0.97, 5 of 5, macOS, CLI 2.1.314, 2026-12-09.
+`--yes --repo` runs this repo as the plugin: seven turns, worst case $6.00;
+cases main, subagent, resume, compact, detached (a child built by the real
+`detach.spawn_extract`, hooks off) and a control for `detached` (the same child
+without the PATH prefix must not find this repo's copy). Each case but the control checks that
+`command -v synapse` is this repo's `scripts/synapse` and that `synapse where`
+runs. Before any paid turn it removes this repo's `scripts/` and an installed
+Synapse from PATH and stops if `synapse` still resolves to this repo's copy.
+Measured $1.58, all six rows PASS, same day.
+`--repo --only main|subagent|resume|compact|detached` runs one case.
 `tools/live-check-nesting.sh --yes` checks a role agent's helper dispatch and the
 spawn guard against a live session (about $0.20 per run, capped at $1, measured 2026-12-08; a role that declines a forbidden dispatch by its own rule is reported as HELD;
 `--grade <folder>` re-grades a kept run for free).
