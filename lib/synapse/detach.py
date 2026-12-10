@@ -52,8 +52,8 @@ def spawn_extract(cwd: Path, project: str, session_id: str) -> bool:
         log_path = paths.detached_log(session_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, SYNAPSE_DETACHED="1")
-        bin_dir = str(Path(__file__).resolve().parent.parent.parent / "bin")
-        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+        scripts_dir = str(Path(__file__).resolve().parent.parent.parent / "scripts")
+        env["PATH"] = scripts_dir + os.pathsep + env.get("PATH", "")
         kwargs: dict = {}
         if os.name == "nt":
             kwargs["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

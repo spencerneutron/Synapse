@@ -49,7 +49,7 @@ class DetachTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertIn('{"disableAllHooks":true}', argv)
         self.assertEqual(kw["env"]["SYNAPSE_DETACHED"], "1")
-        self.assertTrue(kw["env"]["PATH"].startswith(str(ROOT / "bin")))
+        self.assertTrue(kw["env"]["PATH"].startswith(str(ROOT / "scripts")))
         self.assertTrue(os.path.samefile(kw["cwd"], self.proj))
         self.assertEqual(kw["stdin"], detach.subprocess.DEVNULL)
         self.assertTrue(kw["close_fds"])

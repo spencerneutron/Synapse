@@ -27,7 +27,7 @@ synapse — command-line entry point for the Synapse plugin.
   synapse migrate --from DIR [...]       copy a V1/v1.5 workspace's memory in
   synapse version
 
-bin/synapse runs this file with a Python 3.11+ found by lib/py.sh.
+scripts/synapse runs this file with a Python 3.11+ found by lib/py.sh.
 """
 
 import importlib

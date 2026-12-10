@@ -23,7 +23,9 @@ config and venv.
    **Obsidian** (wikilinks, graph view, the app's search) or a **plain folder**
    (same Markdown notes, no extra app; recall, extraction, facts and sharing
    work the same). Pass the answer as `--notes obsidian` or `--notes folder`.
-2. **Provision.** Run `synapse setup` (with `--notes` from step 1). It:
+2. **Provision.** Run `synapse setup` (with `--notes` from step 1). If
+   `synapse` is not found, run it by path:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/synapse" setup`. It:
    - creates `config.toml` only if missing (one global store, `main`, with the
      vault `Synapse`)
    - creates each store's archive folder and `vectors.db`, or upgrades an

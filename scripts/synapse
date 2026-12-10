@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# synapse — the Synapse plugin's CLI. Claude Code puts the plugin's bin/ on the
-# Bash tool's PATH, so skills can run `synapse <command>` from any folder.
+# synapse — the Synapse plugin's CLI. The SessionStart hook (hooks/session_start.sh)
+# puts this folder first on the Bash tool's PATH through $CLAUDE_ENV_FILE, so skills
+# can run `synapse <command>` from any folder. Keep this folder to this one file:
+# every file in a PATH folder becomes a command.
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # doctor and setup look the interpreter up again instead of trusting the one

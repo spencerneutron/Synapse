@@ -15,6 +15,7 @@ hooks disabled by settings, an old V1/v1.5 install, an unignored
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -413,6 +414,151 @@ def check_launch(rep: Report, *, windows: bool | None = None, which=shutil.which
 
 
 # ---------- Conflicts ----------
+
+def _find_synapse_on_windows() -> str | None:
+    """shutil.which never matches an extensionless script on Windows, so walk PATH
+    (Git Bash runs the script by its shebang)."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        d = d.strip('"')
+        for name in ("synapse", "synapse.exe"):
+            if d and os.path.isfile(os.path.join(d, name)):
+                return os.path.join(d, name)
+    return None
+
+
+def check_cli_path(rep: Report, *, which=None, in_session: bool | None = None) -> None:
+    """Is `synapse` on PATH this plugin's scripts/synapse? The SessionStart hook puts it there."""
+    mine = Path(__file__).resolve().parent.parent.parent / "scripts" / "synapse"
+    try:
+        if which is not None:
+            found = which("synapse")
+        elif sys.platform == "win32":
+            found = _find_synapse_on_windows()
+        else:
+            found = shutil.which("synapse")
+    except Exception:  # a failing PATH lookup must not break doctor
+        found = None
+    session = bool(os.environ.get("CLAUDECODE")) if in_session is None else in_session
+    if found:
+        try:
+            same = os.path.samefile(found, mine)
+        except OSError:
+            same = False
+        if same:
+            rep.add("ok", "cli-path", f"synapse on PATH is this plugin's {tilde(mine)}")
+        else:
+            rep.add("warn", "cli-path", f"synapse on PATH is {tilde(found)}, not this plugin's {tilde(mine)}",
+                    "it is probably an older install's copy; update or remove that install, "
+                    f"or run this one by its path: {mine.as_posix()}")
+    elif session:
+        rep.add("warn", "cli-path", "synapse is not on PATH in this session",
+                "start a new session; if it is still missing, this surface does not apply the "
+                f"session env file, so run the CLI by path: {mine.as_posix()}")
+    else:
+        rep.add("info", "cli-path", "synapse is not on PATH here (Claude Code adds it inside a session)")
+
+
+ENV_FILE_CAP = 200_000
+
+
+def _text(path: Path) -> str:
+    """A file's text, or "" when it cannot be read as UTF-8 or is over the cap."""
+    try:
+        if path.stat().st_size > ENV_FILE_CAP:
+            return ""
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
+def _json_file(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _hook_scripts(hooks, project_dir: Path) -> list[Path]:
+    """Files named in the `command` of any hook in a settings `hooks` block."""
+    found = []
+    cmds = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("command"), str):
+                cmds.append(o["command"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(hooks)
+    for cmd in cmds:
+        try:
+            toks = shlex.split(cmd)
+        except ValueError:
+            toks = []
+        # The plain split too: shlex reads the backslashes of an unquoted Windows path as escapes.
+        toks += cmd.replace('"', " ").replace("'", " ").split()
+        for tok in toks:
+            tok = tok.replace("${CLAUDE_PROJECT_DIR}", str(project_dir)).replace("$CLAUDE_PROJECT_DIR", str(project_dir))
+            try:
+                f = Path(tok).expanduser()
+                if not f.is_absolute():
+                    f = project_dir / f
+                if f.is_file():
+                    found.append(f)
+            except (OSError, ValueError, RuntimeError):   # RuntimeError: ~name with no such home
+                continue
+    return found
+
+
+def check_env_file(rep: Report, project_dir: Path, *, windows: bool | None = None) -> None:
+    """Windows only: another hook that may use CLAUDE_ENV_FILE meets Synapse's PATH line."""
+    if not (sys.platform == "win32" if windows is None else windows):
+        return
+    users: list[str] = []
+    if os.environ.get("CLAUDE_ENV_FILE"):
+        users.append("the environment (CLAUDE_ENV_FILE is already set)")
+    layers = [claude_dir() / "settings.json", project_dir / ".claude" / "settings.json",
+              project_dir / ".claude" / "settings.local.json"]
+    for path in layers:
+        hooks = _json_file(path).get("hooks", {})
+        if "CLAUDE_ENV_FILE" in json.dumps(hooks) or any(
+                "CLAUDE_ENV_FILE" in _text(f) for f in _hook_scripts(hooks, project_dir)):
+            users.append(tilde(path))
+    installed = _json_file(claude_dir() / "plugins" / "installed_plugins.json")
+    installed_plugins = installed.get("plugins", {})
+    if not isinstance(installed_plugins, dict):
+        installed_plugins = {}
+    plugins: dict = {}
+    for path in layers:   # later layers win, as in Claude Code
+        layer = _json_file(path).get("enabledPlugins", {})
+        if isinstance(layer, dict):
+            plugins.update(layer)
+    for pid, enabled in plugins.items():
+        if not enabled or pid == "synapse@synapse":
+            continue
+        insts = installed_plugins.get(pid, [])
+        for inst in insts if isinstance(insts, list) else ():
+            root = inst.get("installPath") if isinstance(inst, dict) else None
+            if not isinstance(root, str) or not root:
+                continue
+            try:
+                files = [f for f in (Path(root) / "hooks").rglob("*") if f.is_file()][:200]
+            except (OSError, ValueError, TypeError):
+                continue
+            if any("CLAUDE_ENV_FILE" in _text(f) for f in files):
+                users.append(f"plugin {pid}")
+                break
+    if users:
+        rep.add("warn", "env-file", f"{', '.join(users)} may use CLAUDE_ENV_FILE; Synapse's SessionStart hook also "
+                "writes a PATH line there, which is not a plain assignment, so PowerShell-tool commands may no "
+                "longer receive variables from the session env file while Synapse is enabled (Bash commands still do)",
+                "move those variables to the shell profile or the env block of settings.json, "
+                "or use the Bash tool for commands that need them")
+
 
 def check_skills(rep: Report, project_dir: Path) -> None:
     dirs = [claude_dir() / "skills"] + [d / ".claude" / "skills" for d in (project_dir, *project_dir.parents)]
@@ -836,6 +982,8 @@ def run(project_dir: Path) -> Report:
         return rep
     check_runtime(rep, r)
     check_launch(rep)
+    check_cli_path(rep)
+    check_env_file(rep, project_dir)
     check_teams(rep, r)
     check_skills(rep, project_dir)
     check_rules(rep, project_dir)

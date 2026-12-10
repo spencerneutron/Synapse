@@ -202,7 +202,10 @@ class VaultFolderTests(unittest.TestCase):
     def test_a_symlinked_vault_folder_still_takes_notes(self):
         elsewhere = self.tmp / "elsewhere" / "Patterns"
         elsewhere.mkdir(parents=True)
-        (self.vault / "Patterns").symlink_to(elsewhere, target_is_directory=True)
+        try:
+            (self.vault / "Patterns").symlink_to(elsewhere, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks not available")
         src = self.tmp / "spec.md"
         src.write_text(SPEC_MD, encoding="utf-8")
         with redirect_stdout(StringIO()):

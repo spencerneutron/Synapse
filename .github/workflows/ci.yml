@@ -69,4 +69,4 @@ jobs:
           node-version: 22
       - run: npm install -g @anthropic-ai/claude-code
       - name: Validate plugin and marketplace manifests
-        run: bash tools/validate-plugin.sh
+        run: claude plugin validate . --strict

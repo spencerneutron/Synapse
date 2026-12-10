@@ -1,5 +1,146 @@
 # Changelog
 
+## 2.10.2 — 2026-12-09 — The CLI moves from `bin/` to `scripts/`
+
+No store schema change. claude.ai and Cowork refuse to install a plugin that
+has a top-level `bin/` folder, and `claude plugin validate . --strict` fails
+on one since CLI 2.1.336 (CI first hit it on 2.1.337). Claude Code itself
+still supports `bin/`; Synapse moves so the plain `--strict` run passes and
+the plugin is not refused elsewhere. Update with
+`claude plugin update synapse@synapse` and start new sessions.
+
+### Changed
+
+- **The wrapper is now `scripts/synapse`.** The existing SessionStart hook
+  (its `core` call; no new hook entry) adds one line,
+  `export PATH="<plugin>/scripts:$PATH"`, to the session env file Claude Code
+  names in `$CLAUDE_ENV_FILE`. The new code starts no process and no
+  subshell. Claude Code applies that file to the Bash-tool commands of the
+  session, so skills, role agents and the rules keep calling `synapse ...` by
+  name. Hooks never used `bin/`; they call `lib/py.sh` by path. That line in
+  `~/.claude/session-env/<session id>/` is the only new thing Synapse writes.
+  `scripts/` holds only `synapse`, because every file there becomes a command.
+- **The line is a prepend, and the last line wins.** The env file lives as
+  long as the session id, so a session resumed after an update holds the old
+  version's line and the new one; the last must win, or the old CLI would run
+  beside the new hooks. The plugin's `synapse` now also comes before any other
+  `synapse` on PATH (`bin/` came after the user's PATH). The hook adds its line
+  unless it is already the file's last non-empty line (an update or a rollback
+  each add one; repeated starts of one version add nothing). It writes only to
+  a new file or a regular file that is not a symlink, and skips a plugin path
+  containing `:` or a newline. A session that is never resumed or compacted
+  keeps the line it started with, so it runs the old version's folder until it
+  ends. "The last line wins" holds inside one env file only: Claude Code (seen
+  in 2.1.314) names a hook's env file by the hook's position among the
+  session's SessionStart hooks and reads the files in ascending order. If
+  Synapse's position drops across an update in a resumed session (an earlier
+  SessionStart hook was removed or disabled), the old line is read last and the
+  old CLI wins; a new session clears it. A test keeps the `core` call first
+  among Synapse's own SessionStart hooks.
+- **If `synapse` is not found in a session**, the rules point to
+  `/synapse:doctor`, and the doctor and setup skills give the full-path form:
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/synapse" doctor` (or `setup`). Doctor is
+  read-only; nothing can restore PATH inside a running session, so start a
+  new one.
+- **Known side effect (Windows), accepted for this release.** From Claude
+  Code's hooks documentation, PowerShell-tool commands receive the env file's
+  variables only when every line in it is a plain assignment. A PATH line is
+  not one, and no allowed form can add to PATH. So on Windows, while Synapse
+  is enabled, variables that other hooks write to the session env file do not
+  reach PowerShell-tool commands; Bash-tool commands still get all of them.
+  Observed on Windows 11 with CLI 2.1.341 (2026-12-10): a second plugin's
+  SessionStart hook wrote `export SYN_PROBE_VAR=probe_ok` to its own env file.
+  Without this version loaded, the PowerShell tool and the Bash tool both read
+  the variable; with it loaded, the PowerShell tool read nothing and the Bash
+  tool still read it. The two hooks had separate env files
+  (`sessionstart-hook-0.sh`, `sessionstart-hook-1.sh`), so one PATH line in
+  any hook's file is enough. Only a setup where another hook passes variables
+  to PowerShell-tool commands through the env file is affected. The `env-file`
+  doctor row warns about it; the way out is to move those variables to the
+  `env` block of settings.json or to the shell profile. Synapse has no opt-out
+  for the PATH line yet.
+
+### Added
+
+- **Two `synapse doctor` rows.** `cli-path`: ok when `synapse` on PATH is this
+  plugin's `scripts/synapse` (on Windows it walks PATH itself); warn for
+  another copy (such as an old install's `bin/synapse`) or when it is not
+  found inside a session. `env-file` (Windows only): warns when another hook
+  seems to use `CLAUDE_ENV_FILE`. It looks at `CLAUDE_ENV_FILE` in the
+  environment, at settings hook commands and the script files they name
+  (quoted paths with spaces, relative paths against the project folder), and at
+  text files in other enabled plugins' `hooks/` folders (plugins enabled in
+  user, project or local settings; only Synapse is exempt). It is a text
+  search, so a hook that builds the name another way is not found, and a clean
+  row is not proof. INSTALL.md gets a preflight row and a
+  troubleshooting row for `synapse: command not found`.
+- **`tools/live-check-path.sh --yes`.** It builds a throwaway plugin, in a
+  folder whose path has a space, around a byte copy of
+  `hooks/session_start.sh`, with a probe command as the only file in its
+  `scripts/`. Six turns: a control with the write disabled (must fail), main
+  session, sub-agent, resume, and after compaction; worst case $5.25 (five
+  turns capped at $0.75, the compaction turn at $1.50). `--yes --repo` runs
+  this repo as the plugin: seven turns, worst case $6.00. Cases: main,
+  subagent, resume, compact, detached (a child built by the real
+  `detach.spawn_extract`, hooks off) and a control for `detached` (the same
+  child without the PATH prefix must not find this repo's copy). Each case but
+  the control checks that `command -v synapse` is this repo's `scripts/synapse` and that
+  `synapse where` runs. Before any paid turn it removes this repo's `scripts/`
+  and an installed Synapse from PATH and stops if `synapse` still resolves to
+  this repo's copy, so a pass cannot come from an inherited PATH.
+  `--repo --only main|subagent|resume|compact|detached` runs one case.
+  Measured on macOS, CLI 2.1.314: throwaway mode 5 of 5 ($0.97); `--repo` all
+  six rows pass ($1.58). Measured on Windows 11 Git Bash, CLI 2.1.341:
+  `--repo` all six rows pass ($1.76); throwaway mode not run there. On Git
+  Bash, start `--repo` from the folder name PATH holds (the temp folder has
+  two, `/tmp/...` and `/c/.../Temp/...`); from the other name the check before
+  the first paid turn stops the run.
+
+### Fixed
+
+- **A vault test no longer errors where symlinks cannot be made.**
+  `test_a_symlinked_vault_folder_still_takes_notes` now skips, as the other
+  symlink tests do. On Windows without Developer Mode or an elevated shell it
+  raised WinError 1314; CI's Windows runners are elevated, so only local runs
+  saw it.
+
+### Removed
+
+- `tools/validate-plugin.sh` and its test. CI runs
+  `claude plugin validate . --strict` directly, with no `bin/` exception.
+
+### Not verified
+
+Proven on macOS with CLI 2.1.314 and on Windows 11 (Git Bash) with CLI
+2.1.341: Synapse's own hook keeps `synapse` reachable in the main session, a
+sub-agent, after resume and after compaction, and a detached extraction child
+finds it through `detach.py`'s PATH prefix alone (hooks off; without the
+prefix it finds nothing). Both runs used `tools/live-check-path.sh --yes
+--repo`, with this repo as the plugin.
+
+Also seen on Windows (2026-12-10):
+
+- The unit suite on a local Python 3.12 without symlink privilege: 974 tests,
+  no failures once the vault test skips (see Fixed), 42 skipped for POSIX-only
+  conditions (symlinks, file modes, FIFOs, `/dev/stdout`, zsh, folder names
+  Windows cannot have).
+- The hook run by hand on Git Bash with the plugin root given as `C:\...`,
+  `C:/...` and `/c/...`, from a PowerShell parent, and against an env file with
+  CRLF line ends and no final newline: stdout stays exactly the JSON, one PATH
+  line is written, and the other tool's variables survive. The core call took
+  about 90 ms.
+- The desktop app: a new session applies the env file, and `synapse` resolves
+  to this version's `scripts/synapse`. Seen with the plugin installed from a
+  local-folder marketplace, which Claude Code ran from that folder and not from
+  the plugin cache.
+- The PowerShell side effect (see Changed).
+
+Not verified: on Windows, an install from the GitHub marketplace (`synapse`
+resolving under the plugin cache's `2.10.2/scripts`) and the live check's
+throwaway mode; on any system, `/clear` (cannot be driven headless), CLIs
+newer than 2.1.341, and eval sessions. The `--strict` run passes in CI's
+`validate` job on this branch.
+
 ## 2.10.1 — 2026-12-08 — The hook launcher remembers its Python
 
 No store schema change. Addresses issue #36: on a loaded Windows machine

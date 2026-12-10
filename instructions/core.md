@@ -2,7 +2,7 @@
 
 Synapse is installed as a Claude Code plugin. These rules load at the start of
 every session; its skills are `/synapse:<name>`, and its `synapse` command is
-on the Bash PATH. Where a project's own instructions conflict with these
+on the Bash PATH (if not found, `/synapse:doctor` shows how to run it by path). Where a project's own instructions conflict with these
 rules, follow the project's and say so once.
 
 ## Session Lifecycle

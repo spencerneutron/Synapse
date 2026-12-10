@@ -161,16 +161,26 @@ class HooksJsonShapeTests(unittest.TestCase):
 
 
 class SessionStartTests(unittest.TestCase):
+    # A developer's own CLAUDE_ENV_FILE must not receive the PATH line from these runs.
+    ENV = {k: v for k, v in os.environ.items() if k != "CLAUDE_ENV_FILE"}
+
     def test_core_payload(self):
         out = subprocess.run([BASH, str(ROOT / "hooks" / "session_start.sh"), "core"],
-                             capture_output=True, check=True)
+                             capture_output=True, check=True, env=self.ENV)
         payload = json.loads(out.stdout)["hookSpecificOutput"]
         self.assertEqual(payload["hookEventName"], "SessionStart")
         self.assertTrue(payload["additionalContext"].startswith("# Synapse rules"))
 
+    def test_core_call_is_the_first_synapse_session_start_hook(self):
+        # Claude Code names env files by hook index and sources them in ascending order,
+        # so which PATH line wins depends on the core call keeping the first place.
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        first = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        self.assertRegex(first, r'session_start\.sh"? core$')
+
     def test_unknown_argument_prints_nothing(self):
         out = subprocess.run([BASH, str(ROOT / "hooks" / "session_start.sh"), "nope"],
-                             capture_output=True, check=True)
+                             capture_output=True, check=True, env=self.ENV)
         self.assertEqual(out.stdout, b"")
 
 

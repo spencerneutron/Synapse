@@ -21,7 +21,7 @@ from helpers import LIB, ROOT
 from test_hooks import BASH
 
 PY_SH = Path(os.environ.get("SYNAPSE_TEST_PY_SH") or ROOT / "lib" / "py.sh")
-BIN_SYNAPSE = ROOT / "bin" / "synapse"
+BIN_SYNAPSE = ROOT / "scripts" / "synapse"
 CLI = ROOT / "lib" / "synapse" / "cli.py"
 POSIX = os.name != "nt"
 CLEARED = ("SYNAPSE_HOME", "SYNAPSE_MIN_PY", "SYNAPSE_OPTIONAL", "SYNAPSE_PY_CACHE",
@@ -692,7 +692,7 @@ class CacheEdgeTests(LauncherCase):
 
 class BinSynapseTests(LauncherCase):
     def test_doctor_and_setup_refresh_but_other_commands_do_not(self):
-        # bin/synapse itself calls bash and dirname by name.
+        # scripts/synapse itself calls bash and dirname by name.
         self._link("bash", BASH)
         self._link("dirname", shutil.which("dirname"))
         make_fake(self.bin, "python3")

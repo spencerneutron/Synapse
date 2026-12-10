@@ -20,6 +20,8 @@ each conflict into a finding and a recommendation the user decides on.
 
 1. Run `synapse doctor` from the project the user cares about (or pass
    `--project-dir <path>`). Use `--json` if you need to process the output.
+   If `synapse` is not found, run it by path:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/synapse" doctor`.
 2. Group the findings:
    - **error** — Synapse cannot work until this changes (for example,
      `disableAllHooks` is set, or managed settings allow only managed hooks).
@@ -52,6 +54,8 @@ each conflict into a finding and a recommendation the user decides on.
 | hook-launch | Median of three runs of `bash -c true` and of the launcher starting a Python that does nothing (`bash lib/py.sh` on a no-op script), so the number is the launch cost before Synapse's own code; the last run says whether the launcher cache was hit | Most hooks have a 10 s timeout; warn at 1 s or more per start (on Windows, usually antivirus scanning each process). Names the interpreter hooks start |
 | launcher | Whether the launcher used its cache (`launcher-cache` in the Synapse home), `SYNAPSE_PY_CACHE` | Info when `SYNAPSE_PY_CACHE=0`; warn when the launcher searched for Python on a timed start (home missing, read-only, or unresolvable), the file is missing, or the interpreter is missing or a slow `WindowsApps` alias: each hook then pays an extra interpreter start |
 | python-alias | Windows only: `python3` / `python` on PATH under a `WindowsApps` folder | Info: Synapse tries such an alias last and prefers a real install |
+| cli-path | Whether `synapse` on PATH is this plugin's `scripts/synapse` (on Windows it walks PATH itself, since an extensionless script is invisible to Python's lookup) | ok when it is; warn for another copy (such as an old install's `bin/synapse`) or when it is not found inside a session: start a new session, and if it is still missing run the CLI by path |
+| env-file | Windows only: `CLAUDE_ENV_FILE` in the environment, settings hook commands and the script files they name (quoted paths with spaces, relative paths against the project folder), and text files in other enabled plugins' `hooks/` folders | Synapse adds a PATH line to that file, so PowerShell-tool commands may lose variables other hooks write there (Bash-tool commands still get them); a text search, so a hook that builds the file name another way is not found; warn when another hook seems to use it, and a clean row is not proof |
 | python, venv, vectors, ollama, obsidian, vault, vault_path, notes | Python, venv, `vectors.db` and its schema version, Ollama, `obsidian` CLI, the vault (only the active mode's checks) | Memory features degrade without them; an old schema needs `synapse setup` |
 | triggers | `[recall]` and `[extract]` in `config.toml` | Whether automatic recall hints and the pending-extraction reminder are on, and the hint threshold |
 | pending | `<store>/archive/<project>/` without a `.processed` marker | Archived sessions recall cannot find until they are extracted |
