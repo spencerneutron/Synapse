@@ -42,12 +42,23 @@ the plugin is not refused elsewhere. Update with
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/synapse" doctor` (or `setup`). Doctor is
   read-only; nothing can restore PATH inside a running session, so start a
   new one.
-- **Known side effect (Windows).** From Claude Code's hooks documentation (not
-  tested here), PowerShell-tool commands receive the env file's variables only
-  when every line in it is a plain assignment. A PATH line is not one, and no
-  allowed form can add to PATH. So on Windows, while Synapse is enabled,
-  variables that other hooks write to the session env file may not reach
-  PowerShell-tool commands; Bash-tool commands still get all of them.
+- **Known side effect (Windows), accepted for this release.** From Claude
+  Code's hooks documentation, PowerShell-tool commands receive the env file's
+  variables only when every line in it is a plain assignment. A PATH line is
+  not one, and no allowed form can add to PATH. So on Windows, while Synapse
+  is enabled, variables that other hooks write to the session env file do not
+  reach PowerShell-tool commands; Bash-tool commands still get all of them.
+  Observed on Windows 11 with CLI 2.1.341 (2026-12-10): a second plugin's
+  SessionStart hook wrote `export SYN_PROBE_VAR=probe_ok` to its own env file.
+  Without this version loaded, the PowerShell tool and the Bash tool both read
+  the variable; with it loaded, the PowerShell tool read nothing and the Bash
+  tool still read it. The two hooks had separate env files
+  (`sessionstart-hook-0.sh`, `sessionstart-hook-1.sh`), so one PATH line in
+  any hook's file is enough. Only a setup where another hook passes variables
+  to PowerShell-tool commands through the env file is affected. The `env-file`
+  doctor row warns about it; the way out is to move those variables to the
+  `env` block of settings.json or to the shell profile. Synapse has no opt-out
+  for the PATH line yet.
 
 ### Added
 
@@ -79,7 +90,19 @@ the plugin is not refused elsewhere. Update with
   this repo's copy, so a pass cannot come from an inherited PATH.
   `--repo --only main|subagent|resume|compact|detached` runs one case.
   Measured on macOS, CLI 2.1.314: throwaway mode 5 of 5 ($0.97); `--repo` all
-  six rows pass ($1.58).
+  six rows pass ($1.58). Measured on Windows 11 Git Bash, CLI 2.1.341:
+  `--repo` all six rows pass ($1.76); throwaway mode not run there. On Git
+  Bash, start `--repo` from the folder name PATH holds (the temp folder has
+  two, `/tmp/...` and `/c/.../Temp/...`); from the other name the check before
+  the first paid turn stops the run.
+
+### Fixed
+
+- **A vault test no longer errors where symlinks cannot be made.**
+  `test_a_symlinked_vault_folder_still_takes_notes` now skips, as the other
+  symlink tests do. On Windows without Developer Mode or an elevated shell it
+  raised WinError 1314; CI's Windows runners are elevated, so only local runs
+  saw it.
 
 ### Removed
 
@@ -88,15 +111,35 @@ the plugin is not refused elsewhere. Update with
 
 ### Not verified
 
-Proven only on macOS with CLI 2.1.314: Synapse's own hook keeps `synapse`
-reachable in the main session, a sub-agent, after resume and after
-compaction. Not verified: Git Bash on Windows (reasoned and unit-tested with a
-patched platform only), `/clear` (cannot be driven headless), the desktop app,
-CLIs newer than 2.1.314 (including whether the `--strict` warning is gone:
-only CI's `validate` job can show that), detached extraction on Windows (with hooks off, `detach.py`'s PATH prefix is
-the only route to `synapse` there; checked live on macOS only), the whole live
-check on Git Bash (written to run there, never run there), the PowerShell side
-effect (from the hooks documentation), and eval sessions.
+Proven on macOS with CLI 2.1.314 and on Windows 11 (Git Bash) with CLI
+2.1.341: Synapse's own hook keeps `synapse` reachable in the main session, a
+sub-agent, after resume and after compaction, and a detached extraction child
+finds it through `detach.py`'s PATH prefix alone (hooks off; without the
+prefix it finds nothing). Both runs used `tools/live-check-path.sh --yes
+--repo`, with this repo as the plugin.
+
+Also seen on Windows (2026-12-10):
+
+- The unit suite on a local Python 3.12 without symlink privilege: 974 tests,
+  no failures once the vault test skips (see Fixed), 42 skipped for POSIX-only
+  conditions (symlinks, file modes, FIFOs, `/dev/stdout`, zsh, folder names
+  Windows cannot have).
+- The hook run by hand on Git Bash with the plugin root given as `C:\...`,
+  `C:/...` and `/c/...`, from a PowerShell parent, and against an env file with
+  CRLF line ends and no final newline: stdout stays exactly the JSON, one PATH
+  line is written, and the other tool's variables survive. The core call took
+  about 90 ms.
+- The desktop app: a new session applies the env file, and `synapse` resolves
+  to this version's `scripts/synapse`. Seen with the plugin installed from a
+  local-folder marketplace, which Claude Code ran from that folder and not from
+  the plugin cache.
+- The PowerShell side effect (see Changed).
+
+Not verified: on Windows, an install from the GitHub marketplace (`synapse`
+resolving under the plugin cache's `2.10.2/scripts`) and the live check's
+throwaway mode; on any system, `/clear` (cannot be driven headless), CLIs
+newer than 2.1.341, and eval sessions. The `--strict` run passes in CI's
+`validate` job on this branch.
 
 ## 2.10.1 — 2026-12-08 — The hook launcher remembers its Python
 

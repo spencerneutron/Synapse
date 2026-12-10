@@ -25,10 +25,16 @@
 # still resolves to it (a session started with --plugin-dir . would make every case
 # pass for free). Exit 0 only if all that ran pass.
 #
-# Not run on Windows: the whole script. Reasoned only: that Git Bash `command -v`
-# prints /c/... (so the -ef comparison is done in bash), that `synapse where` prints
-# a Windows path for the home (compared by its last two components, slashes and case
-# folded), and that the detached child's PATH prefix survives Windows path rules.
+# Run on Windows (Git Bash, Windows 11, CLI 2.1.341, 2026-12-10): --repo only, all
+# six rows pass, $1.76. That run showed what was reasoned before: Git Bash
+# `command -v` prints a POSIX path (so the -ef comparison is done in bash),
+# `synapse where` prints a Windows path for the home (compared by its last two
+# components, slashes and case folded), and the detached child's PATH prefix
+# survives Windows path rules. Not run on Windows: throwaway mode.
+# On Git Bash one folder can have two names (the temp folder is both /tmp/... and
+# /c/.../Temp/...). The PATH filter below compares text, so start --repo from the
+# name PATH holds; from the other name the check before the first paid turn stops
+# the run with exit 2 (it fails safe, nothing is spent).
 #
 # The throwaway plugin runs a byte copy of this repo's hooks/session_start.sh
 # (core call, through a small logging wrapper), so the real hook is what is tested.
@@ -50,7 +56,7 @@
 # throwaway mode the installed Synapse is disabled for the runs; with --repo it
 # may stay enabled (see above). (Claude Code itself still writes its
 # transcripts and session env files under its own config folder.) Written for
-# bash 3.2 and Git Bash; run only on macOS. Python (for stream grading) is found through lib/py.sh.
+# bash 3.2 and Git Bash; run on macOS and (--repo only) on Windows Git Bash. Python (for stream grading) is found through lib/py.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE=throwaway

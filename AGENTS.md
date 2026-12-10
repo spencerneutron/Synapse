@@ -151,7 +151,9 @@ without the PATH prefix must not find this repo's copy). Each case but the contr
 `command -v synapse` is this repo's `scripts/synapse` and that `synapse where`
 runs. Before any paid turn it removes this repo's `scripts/` and an installed
 Synapse from PATH and stops if `synapse` still resolves to this repo's copy.
-Measured $1.58, all six rows PASS, same day.
+Measured $1.58, all six rows PASS, same day; on Windows 11 Git Bash, CLI
+2.1.341, 2026-12-10: $1.76, all six rows PASS (start it from the folder name
+PATH holds: Git Bash names the temp folder both `/tmp/...` and `/c/.../Temp/...`).
 `--repo --only main|subagent|resume|compact|detached` runs one case.
 `tools/live-check-nesting.sh --yes` checks a role agent's helper dispatch and the
 spawn guard against a live session (about $0.20 per run, capped at $1, measured 2026-12-08; a role that declines a forbidden dispatch by its own rule is reported as HELD;
