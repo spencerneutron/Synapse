@@ -33,9 +33,9 @@ CHECKPOINT_COMMAND = re.compile(r"<command-name>\s*/?(?:synapse:)?checkpoint\s*<
 
 
 def _int(v):
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v < 1e15:  # NaN fails too
         return 0
-    return max(0, int(v))
+    return int(v)
 
 
 def _time(v):
@@ -43,11 +43,11 @@ def _time(v):
         return None
     try:
         dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
+        if dt.tzinfo is None:  # naive stamps are UTC
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
         return None
-    if dt.tzinfo is None:  # naive stamps are UTC
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat()
 
 
 def _sort_key(r):

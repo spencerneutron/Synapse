@@ -132,6 +132,17 @@ CLI against a throwaway home: `SYNAPSE_HOME=$(mktemp -d) bin/synapse setup`.
 spawn guard against a live session (about $0.20 per run, capped at $1, measured 2026-12-08; a role that declines a forbidden dispatch by its own rule is reported as HELD;
 `--grade <folder>` re-grades a kept run for free).
 
+## Usage report
+
+`python3 tools/usage-report.py --project '*my-app*' --week-start 'fri 05:00'`
+sums real transcripts per week: cost by tier and model, dispatches per role,
+triggers, hooks, waiting lines and long-lived agents. Run it before and after a
+change that should cut cost, and compare full weeks only. Its prices are one dated table (`PRICES`, checked
+against the page in `PRICES_SOURCE`); update both together. Its hook counts
+match message openings from `gate.py`, `nudge.py`, `continuation.py` and
+`emission_check.py`: when you reword one, update `BLOCKS` or `NUDGES` too.
+Keep its output on real projects out of this repo.
+
 ## Release
 
 Bump `version` in `.claude-plugin/plugin.json` (users receive updates only
