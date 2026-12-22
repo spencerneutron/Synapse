@@ -19,7 +19,7 @@ rules decide *when*.
 | Checkpoint | `/synapse:checkpoint` | Between stages of a long request, before a pause, when Synapse reports a large context, or when the Stop gate asks; then continue |
 | Archive | `/synapse:end-session` | The session itself is closing, not just a task: it writes notes from live context, archives, and extracts last. If the session ends without it, the SessionEnd hook archives the files as they stand |
 | Extract | `/synapse:extract-session` | Runs last inside `/synapse:end-session`; on its own when the user asks (for example for a session the hook archived) |
-| Recover | `/synapse:workflow-recovery` | A background workflow or agent fleet died or was stopped |
+| Recover | `/synapse:workflow-recovery` | A background workflow or agent fleet died or was stopped: before relaunching anything |
 
 ## Execution
 
@@ -74,8 +74,7 @@ logs or transient output.
 
 ## Token / Context Discipline
 
-- Do not restate large documents; load only relevant files and do not re-read
-  unchanged ones.
+- Load only relevant files; do not re-read unchanged ones or restate large ones.
 - Summarize findings before acting.
 - Cache conclusions in `PLAN.md` (Decision Log) instead of recomputing them.
 - When the user states a fact or a decision, write it to `PLAN.md` before
@@ -90,31 +89,29 @@ Prefer Synapse's role agents, which carry the rules for their job:
 
 | `subagent_type` | Use for | Model | Writes? |
 |-|-|-|-|
-| `synapse:implementer` | One planned change, validated | Sonnet | Yes — one writer per set of files |
+| `synapse:implementer` | One planned change, validated | Sonnet | Yes |
 | `synapse:verifier` | Check claims against evidence; run tests | Sonnet | No |
 | `synapse:researcher` | Answer a question from code, docs, or the web, with sources | Sonnet | No |
 | `synapse:reviewer` | Adversarial review of a change or plan | Inherits yours; hands sweeps to scout, test runs to verifier | No |
 | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
 
 - The main session conducts: dialogue, decisions, the planning files,
-  briefs, and reading reports. It keeps work that takes a handful of calls.
-  A step that needs more than about five tool calls or three files is a
-  brief for a role, not a step to run here: each main-session call re-reads
-  the whole context. At five hands-on calls in a step (then ten and twenty), above half the
-  context window, a Synapse gate denies the next call once and names the role
-  to brief: brief the rest.
+  briefs, and reading reports. A step that needs more than about five tool
+  calls or three files is a brief for a role, not a step to run here: each
+  main-session call re-reads the whole context. Above half the context window,
+  a Synapse gate denies a call once at five, ten and twenty hands-on calls in a
+  step: brief the rest.
 - Hand a run-test, read-log, fix loop to `synapse:implementer` with the
   failing command, the done condition, and an attempt limit; read its
   report, not the logs.
 - Independent briefs run as a wave.
 - Role agents do not nest, except that the reviewer may dispatch scout and
-  verifier and the implementer scout; inside Synapse's role agents a Synapse
-  hook denies the rest. Do not
-  brief a role to spawn agents beyond that, and do not pre-run a reviewer's
-  sweeps for it.
-- Brief every agent: goal, files, what done looks like, what is ruled out. A
-  `general-purpose` agent sees only its brief, so include the rules it needs:
-  smallest change, run path, expected outcome, failure signal.
+  verifier and the implementer scout; a Synapse hook denies the rest. Do not
+  brief a role to spawn others, or pre-run a reviewer's sweeps for it.
+- Brief every agent: goal, files, what done looks like, what is ruled out. Give
+  a `general-purpose` agent the rules it needs too: smallest change, run path,
+  expected outcome, failure signal; and a long-lived agent the reporting
+  contract in `synapse:emission-contract`, word for word.
 - Role agents have no browser or MCP tools. Run the checks that need them, and
   any a report lists as Unverified, here or in a `general-purpose` agent.
 - Never let two writers touch the same files; pass `isolation: "worktree"`
@@ -122,6 +119,14 @@ Prefer Synapse's role agents, which carry the rules for their job:
 - Treat every result as a claim and verify it before reporting it as done:
   run its validation command once; read the diff only when the report and
   the run disagree. Record what each wave returned in `EXECUTION.md`.
+- Reporting to another session: until you finish, only a milestone, deliverable,
+  blocker or requested answer, in five lines or fewer, paths over pasted content.
+- Relaying: tell the user only what they must act on or asked for, or a
+  milestone that changes the plan. An agent's failure, blocker or question
+  always reaches them, with what you did about it; so does the outcome when the
+  last agent finishes. Never restate a report they have seen. Name what you
+  wait for once. Only a hand-in that is surely routine gets the whole message
+  `No change.`, nothing after it.
 
 **Models.** The agents carry their models. Pass `model` on a call only with a
 reason: escalate one tier after a result fails verification twice, or the
@@ -129,9 +134,6 @@ reviewer minimum. **Reviewer minimum:** the reviewer inherits your model. If
 you run below the frontier tier (Opus, Fable), tell the user once per session
 that reviews work best on a frontier model and offer to pass `model: "opus"`
 or `"fable"`; follow their answer for the rest of the session.
-
-**Interrupted runs.** If a background workflow or fleet stops early, run
-`/synapse:workflow-recovery` before relaunching anything.
 
 ## Local Knowledge Recall
 

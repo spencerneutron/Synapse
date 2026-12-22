@@ -11,7 +11,8 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    CLI calls and edits under .claude-work/ are not counted. A dispatch (Agent,
    Task) or a person's prompt resets the count (and re-arms gate.py's deny and
    wait ask); a machine prompt (prompts.is_machine: a hand-in from a sub-agent, a
-   background task or another session) does not. SessionStart (also after a
+   background task or another session) does not. Only a dispatch and SessionStart
+   clear the marker that the wait has been named. SessionStart (also after a
    compaction) starts the count and those markers afresh. Calls made inside a
    sub-agent (hook input has agent_id) are ignored, except by 7.
    When the context is at or above [gate] min_context, gate.py denies the next
@@ -97,20 +98,20 @@ def read_input() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def rearm(paths, sid: str) -> None:
+def rearm(paths, sid: str, keep_named: bool = False) -> None:
     try:
         import gate
-        gate.clear(paths, sid)
+        gate.clear(paths, sid, keep_named)
     except Exception:
         pass
 
 
-def reset(paths, sid: str) -> None:
+def reset(paths, sid: str, keep_named: bool = False) -> None:
     try:
         paths.nudge_state(sid).unlink()
     except OSError:
         pass
-    rearm(paths, sid)
+    rearm(paths, sid, keep_named)
 
 
 def prune(paths, sid: str) -> None:
@@ -338,7 +339,7 @@ def handle(data: dict) -> str:
         import prompts
         if prompts.is_machine(data.get("prompt")):
             return emit(event, stale_line(paths, sid, data))
-        reset(paths, sid)
+        reset(paths, sid, keep_named=True)   # the user was already told what runs
         return emit(event, digest_line(paths),
                     continuation.resume_time_line(paths, data, sid),
                     stale_line(paths, sid, data))
