@@ -115,6 +115,8 @@ Prefer Synapse's role agents, which carry the rules for their job:
 - Brief every agent: goal, files, what done looks like, what is ruled out. A
   `general-purpose` agent sees only its brief, so include the rules it needs:
   smallest change, run path, expected outcome, failure signal.
+- Role agents have no browser or MCP tools. Run UI and MCP checks here, or
+  brief a `general-purpose` agent.
 - Never let two writers touch the same files; pass `isolation: "worktree"`
   when edits could overlap.
 - Treat every result as a claim and verify it before reporting it as done:

@@ -11,9 +11,10 @@ AGENTS = ROOT / "agents"
 MODELS = {"sonnet", "opus", "haiku", "fable", "inherit"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 
-# role -> (model, tools allowlist or None, disallowed tools)
+# role -> (model, tools allowlist, disallowed tools)
 EXPECTED = {
-    "implementer": ("sonnet", None, set()),
+    "implementer": ("sonnet", {"Read", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Grep", "Glob",
+                               "Agent", "Monitor", "TaskStop"}, set()),
     "verifier": ("sonnet", {"Read", "Grep", "Glob", "Bash"}, set()),
     "researcher": ("sonnet", {"Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "ToolSearch"}, set()),
     "reviewer": ("inherit", {"Read", "Grep", "Glob", "Bash", "Agent"}, set()),
@@ -79,8 +80,39 @@ class AgentTests(unittest.TestCase):
     def test_read_only_roles_can_search_without_grep_tools(self):
         # Some Claude Code builds ship no Grep/Glob tools; search then goes through Bash.
         for role, (_, tools, _) in EXPECTED.items():
-            if tools is not None:
-                self.assertIn("Bash", tools, role)
+            self.assertIn("Bash", tools, role)
+
+    def test_every_role_has_an_allowlist_without_session_tools(self):
+        # No list means every tool, deferred name and skill of the session (a median 47k tokens
+        # for an implementer). Skill and ToolSearch bring the listings back; MCP and browser tool
+        # names differ per machine. The researcher needs ToolSearch to load the web tools.
+        for role in EXPECTED:
+            fields, _ = frontmatter(AGENTS / f"{role}.md")
+            tools = tool_set(fields.get("tools"))
+            with self.subTest(role=role):
+                self.assertTrue(tools, "no tools allowlist")
+                self.assertFalse(tools & ({"*", "Skill"} | (set() if role == "researcher" else {"ToolSearch"})))
+                self.assertEqual([t for t in tools if t.startswith("mcp__")], [])
+
+    def test_implementer_has_a_shell_on_every_platform(self):
+        # Windows: PowerShell is on by default beside Git Bash, and the only shell without it;
+        # a Bash entry does not bring it in. Elsewhere the unknown name is dropped.
+        fields, _ = frontmatter(AGENTS / "implementer.md")
+        self.assertLessEqual({"Bash", "PowerShell"}, tool_set(fields["tools"]))
+
+    def test_implementer_can_edit_every_file_type(self):
+        # Edit refuses .ipynb files, and no other role may write.
+        fields, _ = frontmatter(AGENTS / "implementer.md")
+        self.assertLessEqual(WRITE_TOOLS, tool_set(fields["tools"]))
+
+    def test_browser_and_mcp_checks_have_an_owner(self):
+        _, body = frontmatter(AGENTS / "implementer.md")
+        text = " ".join(body.split())
+        self.assertIn("You have no browser, web, or MCP tools.", text)
+        self.assertIn("list it under Unverified", text)
+        core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())
+        self.assertIn("Role agents have no browser or MCP tools. Run UI and MCP checks here, "
+                      "or brief a `general-purpose` agent.", core)
 
     def test_plugin_ignored_fields_are_not_relied_on(self):
         for path in AGENTS.glob("*.md"):
@@ -106,8 +138,7 @@ class AgentTests(unittest.TestCase):
             with self.subTest(role=role):
                 if role in {"reviewer", "implementer"}:
                     self.assertFalse({"Agent", "Task"} & disallowed)
-                    if tools is not None:
-                        self.assertIn("Agent", tools)
+                    self.assertIn("Agent", tools or set())
                 else:
                     self.assertIsNotNone(tools, "a leaf role needs a tools allowlist")
                     self.assertFalse({"Agent", "Task"} & tools)
