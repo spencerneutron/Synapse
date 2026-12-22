@@ -337,6 +337,20 @@ class HookTests(Case):
                                        "context size": 1, "idle cache": 1, "recall hint": 1})
 
 
+class WordingTests(unittest.TestCase):
+    def test_hook_wording_matches_its_source(self):
+        """Reword a hook message and this fails: update BLOCKS or NUDGES in usage-report.py too."""
+        root = TOOL.parent.parent
+        source = "".join((root / f).read_text(encoding="utf-8") for f in (
+            "lib/synapse/gate.py", "lib/synapse/nudge.py", "lib/synapse/continuation.py",
+            "lib/synapse/hint.py", "lib/synapse/recall.py", "hooks/emission_check.py", "hooks/emission_patterns.json"))
+        for _, mark in ur.BLOCKS:
+            self.assertIn(mark, source)
+        for mark in ("Synapse gate:", "Synapse: a step over about", "} hands-on calls", "} shell calls",
+                     "Synapse: the context is about", "Synapse: idle ", "Synapse recall (automatic)"):
+            self.assertIn(mark, source)
+
+
 class WaitingTests(Case):
     def finals(self, entries):
         self.session(entries)
@@ -441,6 +455,8 @@ class ReviewRegressionTests(Case):
         text = ur.render(data, 10)
         self.assertIn("2.5 of 7", text)
         self.assertIn("week from 2026-01-12 00:00, partial: 2.5 of 7 days", text)
+        for until, days in (("2026-01-14T12:00+00:00", 2.5), ("2026-01-18T23:00+00:00", 6.9), ("2026-01-19T00:00+00:00", 7)):
+            self.assertEqual(self.report("--until", until)["buckets"][1]["days_covered"], days, until)
 
     def test_local_command_starts_no_turn(self):
         peer = user("Another Claude session sent a message: x", meta=True, origin="peer")
@@ -448,17 +464,51 @@ class ReviewRegressionTests(Case):
                  user("<command-name>/model</command-name>"), user("<local-command-stdout>s</local-command-stdout>")]
         for lead in (local, local[1:]):
             self.assertEqual(self.triggers([*lead, peer, asst()]), {"peer": 1})
-        self.assertEqual(self.triggers([user("<command-name>/synapse:recall</command-name>"), asst()]), {"person": 1})
+        self.assertEqual(self.triggers([*local[:2], peer, asst()]), {"peer": 1})  # a command without output
+        skill = user("<command-name>/synapse:recall</command-name>")
+        self.assertEqual(self.triggers([skill, asst()]), {"person": 1})
+        self.assertEqual(self.triggers([skill, *local, asst()]), {"person": 1})  # only /model is dropped
+        shell = user("<bash-input>ls</bash-input>")
+        self.assertEqual(self.triggers([local[0], shell, asst(), skill, asst()]), {"person": 2})
 
     def test_sdk_prompts_are_read_by_their_text(self):
         got = self.triggers([user("do it", turnOrigin="sdk"), asst(),
                              user("<cross-session-message from='x'>hi</cross-session-message>", turnOrigin="sdk"), asst()])
         self.assertEqual(got, {"person": 1, "peer": 1})
+        for opening in ("Background (from the session that started this one): x", "Task (from the session y): x"):
+            self.assertEqual(self.triggers([user(opening, turnOrigin="sdk"), asst()]), {"brief": 1})
 
     def test_a_reminder_beside_a_message_is_not_a_trigger(self):
-        got = self.triggers([user("go", origin="human"), asst(), user("<system-reminder>r</system-reminder>", meta=True),
-                             user("<task-notification>t", origin="task-notification"), asst()])
-        self.assertEqual(got, {"person": 1, "task": 1})
+        got = self.triggers([user("go", origin="human"), asst(),
+                             user("<system-reminder>r</system-reminder>", meta=True), asst()])
+        self.assertEqual(got, {"person": 1})
+
+    def test_a_message_or_an_interrupt_ends_an_open_turn(self):
+        go, call = user("go", origin="human"), asst(tools=[tool("Bash")])
+        self.assertEqual(self.triggers([go, call, user("m", origin="peer", meta=True), asst()]), {"person": 1, "peer": 1})
+        got = self.triggers([go, asst(tools=[tool("Bash")]), user("[Request interrupted by user]"), queued("peer"), asst()])
+        self.assertEqual(got, {"person": 1, "peer": 1})
+
+    def test_agent_turns(self):
+        def call():
+            return asst(tools=[tool("Bash")])
+        self.agent("a", [user("brief"), call(),                       # turn 1, left open
+                         user("m", origin="peer", meta=True), call(),  # a message of its own: turn 2
+                         queued("peer"), call(),                       # queued into the open turn
+                         asst(model="<synthetic>"), queued("peer"), asst()])  # after an API error: turn 3
+        row = self.total()["long_lived"]["rows"][0]
+        self.assertEqual((row["turns"], row["inbound_messages"], row["requests"]), (3, 3, 4))
+
+    def test_older_and_repeated_entries(self):
+        repeated = compaction()
+        self.session([user("go"), asst(i=10), {**asst(i=5), "isSidechain": True}, *repeated, *repeated,
+                      asst(w=1000, split=(100, 200))])  # 700 written tokens outside the split: 5-minute
+        self.write(self.root / "proj" / "s1" / "subagents" / "workflows" / "r1" / "journal.jsonl", [asst(i=99)])
+        self.write(self.root / "proj" / "s1" / "subagents" / "workflows" / "r1" / "agent-w.jsonl", [asst(i=7)])
+        t = self.total()
+        self.assertEqual(t["cost"]["sub"]["tokens"]["input"], 12)  # 5 in the main file + 7
+        self.assertEqual(t["compactions"], {"main": 1, "sub": 0})
+        self.usd(t["cost"]["main"]["usd"], cache_write=0.0056)  # 800 * 5 + 200 * 8 = 5600
 
     def test_an_api_error_ends_the_turn(self):
         call = asst(tools=[tool("Bash")])
@@ -507,6 +557,7 @@ class ReviewRegressionTests(Case):
         for n in (float("inf"), float("nan"), 10 ** 400, -5):
             entries.append(asst(extra={"input_tokens": n, "output_tokens": n}))
         self.session(entries)
+        self.assertGreater(self.report(tz=timezone(timedelta(hours=-5)))["total"]["cost"]["main"]["requests"], 0)
         for n, v in enumerate(odd):
             self.agent(f"a{n}", [user("brief"), asst(i=1)])
             meta = self.root / "proj" / "s1" / "subagents" / f"agent-a{n}.meta.json"
@@ -529,6 +580,8 @@ class ReviewRegressionTests(Case):
         self.assertLess(first[0], second[0])
         self.assertEqual(first[1], second[1])
         self.assertNotIn("acme", repr(second))
+        self.assertNotIn("acme", ur.model_name("acme.claude-opus-9-9"))
+        self.assertEqual(ur.model_name("us.anthropic.claude-opus-9-9"), "us.anthropic.claude-opus-9-9")
         self.assertEqual(names("--show-names"), ({"acme-deployer", "zeta"}, {"acme-secret-model"}))
 
     def test_missing_prices_are_marked_in_the_text(self):

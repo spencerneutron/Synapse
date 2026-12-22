@@ -54,6 +54,7 @@ import fnmatch
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import statistics
@@ -109,7 +110,7 @@ FAST, US_ONLY = 2.0, 1.1  # US_ONLY: inference_geo "us"
 W_INPUT, W_WRITE, W_READ, W_OUTPUT = 1, 1.25, 0.1, 5
 MODEL_ID = re.compile(r"^(?:[a-z]{2,6}\.)?(?:anthropic\.)?claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})"
                       r"(?:-(\d{1,2}))?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?(?:\[1m\])?$")
-CLAUDE_ID = re.compile(r"^(?:[a-z]{2,6}\.)?(?:anthropic\.)?claude"
+CLAUDE_ID = re.compile(r"^(?:(?:us|us-gov|eu|apac|global|jp|au)\.)?(?:anthropic\.)?claude"
                        r"(?:[-@.:](?:\d+|v\d+|fable|mythos|opus|sonnet|haiku|instant|preview|latest|default))+(?:\[1m\])?$")
 BUILTIN_TYPES = {"general-purpose", "claude", "Explore", "Plan", "fork", "claude-code-guide",
                  "statusline-setup", "output-style-setup", "web-fetch", "unknown"}
@@ -130,6 +131,7 @@ OPENINGS_FIRST = (("Stop hook feedback", "stop"), ("[Request interrupted", "inte
                   ("<command-name>", "command"), ("<command-message>", "command"))
 OPENINGS = (("Another Claude session sent", "peer"), ("<cross-session-message", "peer"),
             ("<task-notification>", "task"), ("<bash-input>", "person"),
+            ("Background (from the session", "notice"), ("Task (from the session", "notice"),
             ("<bash-std", None), ("Caveat:", None))
 EVENT_TAG = re.compile(r"<(?:side-sessions-event|[a-z]+-monitor-event)\b")
 REMINDER = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
@@ -531,10 +533,12 @@ class Report:
         events = self.reader.read(path, main=True)
         self.count_blocks(events, "main")
         trigger, pending, open_turn, blocked = None, [], False, False
-        finals, ended_final, local = [], False, False
+        finals, ended_final, local, skipped = [], False, False, False
         for name, when, value in events:
             if name == "message":
                 kind = value[0]
+                if kind not in ("local", "local done", "command"):
+                    local = skipped = False
                 if kind == "stop":
                     blocked = True
                     if ended_final:  # the message it sent back; a second hook's feedback finds none
@@ -544,11 +548,13 @@ class Report:
                     open_turn = False
                 elif kind == "local":  # the next command runs in the app and starts no turn
                     local = True
-                elif kind == "local done":
-                    local, pending = False, [k for k in pending if k != "command"]
                 elif kind == "command":
                     pending += [] if local else ["command"]
-                    local = False
+                    local, skipped = False, local
+                elif kind == "local done":  # the output of the last command, which was a local one
+                    if not skipped and "command" in pending:
+                        del pending[len(pending) - 1 - pending[::-1].index("command")]
+                    local = skipped = False
                 else:
                     pending.append("brief" if kind == "notice" and trigger is None and not pending else kind)
             elif name == "ended":
@@ -682,7 +688,9 @@ class Report:
         end = start + timedelta(days=7 if self.o.bucket == "week" else 1)
         a, z = (t.replace(tzinfo=self.o.tz) if self.o.tz else t.astimezone() for t in (start, end))
         first, last = max(a, self.o.since or a), min(z, self.o.until or z, now())
-        return round(max(0.0, (last - first) / (z - a)) * (end - start).days, 1), (end - start).days
+        # Rounded down, so that a bucket short of a few minutes does not read as whole.
+        covered = max(0.0, (last - first) / (z - a)) * (end - start).days
+        return math.floor(covered * 10 + 1e-6) / 10, (end - start).days
 
 
 def now():
