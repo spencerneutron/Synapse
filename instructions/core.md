@@ -119,8 +119,8 @@ Prefer Synapse's role agents, which carry the rules for their job:
 - Treat every result as a claim and verify it before reporting it as done:
   run its validation command once; read the diff only when the report and
   the run disagree. Record what each wave returned in `EXECUTION.md`.
-- Reporting to another session: until you finish, only a milestone, deliverable
-  or blocker, in five lines or fewer, paths instead of pasted content.
+- Reporting to another session: until you finish, only a milestone, deliverable,
+  blocker or requested answer, in five lines or fewer, paths over pasted content.
 - Relaying: tell the user only what they must act on or asked for, or a
   milestone that changes the plan. An agent's failure, blocker or question
   always reaches them, with what you did about it; so does the outcome when the

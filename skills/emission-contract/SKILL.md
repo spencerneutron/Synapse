@@ -76,8 +76,8 @@ itself reports to another one, "the user" below is that session too.
   the whole message `No change.`, with no waiting line and no summary
   after it. If you are not sure a hand-in is routine, it is not. Do not leave the message empty: Claude Code answers that with a
   request for a visible one, which costs a second request. The wait gate
-  accepts `No change.` once the wait has been named since the user's last
-  message or the last dispatch.
+  accepts `No change.` once the wait has been named since the last
+  dispatch.
 
 ---
 

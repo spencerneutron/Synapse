@@ -33,14 +33,15 @@ sessions.
 ### Changed
 
 - **The wait gate stops asking once the wait has been named.** After that, a
-  relayed result, a question or `No change.` ends the turn. Only a message that
-  starts by calling the whole work finished ("Done", "Everything is complete")
-  while an agent runs is still sent back. There is at most one ask until your
-  prompt, a new dispatch or a SessionStart (a compaction too) starts this over;
-  a message that resumes an agent does not. **What this gives up:** the gate
-  reads wording, in English. Once the wait has been named, a claim in other
-  words ("Implemented and tested.") passes, and so does a claim after the one
-  ask is spent.
+  relayed result, an answer, a question or `No change.` ends the turn. While an
+  agent runs, a message is still sent back when it opens with "Done", "Fixed",
+  "Merged" and the like, or when its first sentence says everything is finished.
+  There is at most one ask until your prompt, a new dispatch or a SessionStart
+  (a compaction too); after a dispatch or a SessionStart the wait has to be named
+  again. A message that resumes an agent changes neither. **What this gives up:**
+  the gate reads wording, in English. Once the wait has been named, a claim in
+  other words ("Implemented and tested.") passes, and so does any claim after
+  the one ask is spent. A sentence that only looks like a wait counts as one.
 - **The wait gate's rewrite keeps your answer.** It used to ask for one waiting
   line, which could replace a result in `claude -p` output. It also accepts a
   wait told in two sentences ("I started the reviewer. I'm waiting on its

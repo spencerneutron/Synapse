@@ -630,9 +630,9 @@ if __name__ == "__main__":
 
 WAIT = ("Synapse: a dispatched agent is still running. Rewrite your message: keep every result, "
         "answer, failure and question in it, and add one line naming what you are waiting for (only that "
-        "line if there is nothing else). The agent's report or the user's next message resumes you. Name "
-        "the wait once: a later routine hand-in gets the whole message `No change.` Verify the report "
-        "before calling the work done.")
+        "line if there is nothing else; shorten a long report to its outcome and where the details are). "
+        "The agent's report or the user's next message resumes you. Name the wait once: a later routine "
+        "hand-in gets the whole message `No change.` Verify the report before calling the work done.")
 RUNNING = [{"id": "a1", "type": "subagent", "status": "running", "agent_type": "synapse:implementer",
             "description": "fix loop"}]
 
@@ -729,6 +729,7 @@ class WaitTests(GateBase):
         "Both agents are running. Their results decide the next step.",
         "Awaiting the reviewer's findings.",
         "I've started the background tracker agent. I'm waiting on its updates.",
+        "I launched the agent. I'm waiting for its row updates and its final report.",
         "Two scouts are out.\n\nWaiting for them.",
         "Blocked on the implementer's report.",
         "The scout hasn't reported yet; nothing else can start.",
@@ -754,7 +755,10 @@ class WaitTests(GateBase):
         "The PR is open and waiting for your review.",
         "The PR is open. I'm waiting on its checks.",
         "The reviewer finished. The PR is open. I'm waiting on its checks.",
-        "I briefed the scout. I'm not waiting for it.",
+        "I briefed the scout. I'm not waiting for its report.",
+        "The implementer's PR is open. I'm waiting on its checks.",
+        "The reviewer's findings are fixed. CI is running on the PR; I'm waiting for it.",
+        "The scout is back. Ana and Ben own row 4, and I'm waiting for their answer.",
         "The PR is open and waiting for review.",
         "PR 212 is open and awaiting review.",
         "The fix is pushed. One review comment is still pending.",
@@ -817,7 +821,7 @@ class WaitTests(GateBase):
         self.assertIsNotNone(self.stop(RUNNING, last_assistant_message="Done. The PR is open."))
 
     def test_no_change_does_not_replace_the_first_waiting_line(self):
-        rearms = (("PostToolUse", {"tool": "Agent"}), ("UserPromptSubmit", {"prompt": "how is it going?"}),
+        rearms = (("PostToolUse", {"tool": "Agent"}),
                   ("SessionStart", {"source": "compact", "cwd": str(self.proj)}))
         for event, kw in rearms:
             with self.subTest(event=event):
@@ -834,7 +838,8 @@ class WaitTests(GateBase):
     def test_claims_that_everything_is_finished_are_asked_after_the_wait_is_named(self):
         claims = ("Everything is done; the PR is open.", "Everything's finished.", "All work is complete.",
                   "All three slices are now merged.", "The work is done.", "Task complete.",
-                  "I've finished the migration.", "**All of it is done.** The PR is open.")
+                  "I've finished the migration.", "It's all done.", "We're done.", "## Result\nEverything is done.",
+                  "**All of it is done.** The PR is open.")
         for msg in claims:
             with self.subTest(msg=msg):
                 self.nudge("PostToolUse", ctx=10000, tool="Agent")
@@ -843,10 +848,24 @@ class WaitTests(GateBase):
                                  {"decision": "block", "reason": WAIT})
                 self.assertIsNone(self.stop(RUNNING, last_assistant_message=msg))   # one ask between re-arms
 
+    def test_an_answer_to_the_user_is_not_sent_back_once_the_wait_is_named(self):
+        self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
+        for question in ("what port?", "and the host?"):
+            self.nudge("UserPromptSubmit", ctx=10000, prompt=question)
+            self.assertIsNone(self.stop(RUNNING, last_assistant_message="Port 8080, from `config.py:12`."))
+        # the prompt still re-arms the ask itself
+        for _ in range(2):
+            self.assertIsNotNone(self.stop(RUNNING, last_assistant_message="Done. The PR is open."))
+            self.nudge("UserPromptSubmit", ctx=10000, prompt="is it?")
+
     def test_a_part_that_finished_is_not_a_claim_of_finished_work(self):
         self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
         for msg in ("The parser slice is done; 14 tests pass.", "Slice two is merged.",
-                    "The scout found nothing. After the merge everything is done."):
+                    "The scout found nothing. After the merge everything is done.",
+                    "Not everything is done: slice 3 is left.", "Once everything is done I will merge.",
+                    "I've finished reading the report: two findings need you.",
+                    "All rows from Ana are merged; Ben's are open.",
+                    "The scout says the task is complete, but its count is wrong."):
             with self.subTest(msg=msg):
                 self.assertIsNone(self.stop(RUNNING, last_assistant_message=msg))
 

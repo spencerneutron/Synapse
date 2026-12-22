@@ -23,20 +23,22 @@ where a reminder line was not enough.
    is true; below 90% only when the session's planning folder exists.
 3. Wait for agents (Stop, after 2). When the Stop input's background_tasks
    lists a sub-agent still running, block once asking the session
-   to end the turn with one line naming what it waits for, then verify the
-   report when it resumes. A person's prompt, a dispatch (Agent, Task) or a
+   to rewrite its message with every result kept and one line naming what it waits
+   for, then verify the report when it resumes. A person's prompt, a dispatch (Agent, Task) or a
    SessionStart re-arms it; a hand-in (prompts.is_machine) and a SendMessage to an
-   agent do not. Once a message has named the wait since the last re-arm (marker
-   gate.named), the user knows what runs: only a message whose first words or first
-   sentence call the whole work finished is asked then, so a relayed result or
-   question and the "No change." ending of a routine hand-in draw no second message.
+   agent do not. Once a message has named the wait (marker gate.named, which a
+   person's prompt keeps and a dispatch or a SessionStart clears), the user knows
+   what runs: only a message that opens with Done, Fixed, Merged and the like, or
+   whose first sentence says everything is finished, is asked then, so a relayed
+   result, an answer, a question and the "No change." ending of a routine hand-in
+   draw no second message.
    Known limits: one ask between re-arms, so a later claim passes; other finished
    wording ("Implemented and tested.") passes once the wait is named; a message that
    only looks like a wait counts as naming it. Before that, the ask is
    skipped when the final message (last_assistant_message) does not open by calling
    the work finished (Done, Fixed, Finished, Shipped, Complete, Merged, Pushed) and
    one sentence of its prose names both a wait and an agent, a role, or its report or findings
-   (or says it is waiting on "its" or "them" right after a sentence that names the agent).
+   (or says it is waiting on "its report" or "them" right after a sentence that names the agent).
    Backtick code spans, fences and `>` lines are not read as prose (a role
    named in a code span still counts as the agent); negated waits do not
    count. A wording heuristic. [gate] wait_for_agents switches it.
@@ -106,13 +108,17 @@ _NEGATED = re.compile(
     r"(?:\s+(?:need|have)\s+to)?\s+a?wait\w*", re.I)
 # A message that opens by calling the work finished is asked whatever else it says.
 _DONE_LEAD = re.compile(r"[\s*_#>-]*(?:all\s+)?(?:done|fixed|finished|shipped|completed?|merged|pushed)\b", re.I)
-# The first sentence says the whole work is finished ("Everything is done", "I've finished ..."); a part
-# that finished ("The parser slice is done") is not such a claim.
+# The first sentence says the whole work is finished ("Everything is done", "I've finished ..."). Not a
+# part that finished ("The parser slice is done"), a negation, a condition or what an agent says.
 _ALL_DONE = re.compile(
     r"\b(?:everything(?:['\u2019]s|\s+is)"
-    r"|(?:all(?:\s+[\w-]+){0,4}|(?:the|this)\s+(?:task|work|job|project))\s+(?:is|are))"
+    r"|(?:all(?:\s+[\w-]+){0,2}|(?:the|this)\s+(?:task|work|job|project))\s+(?:is|are))"
     r"\s+(?:now\s+)?(?:done|completed?|finished|merged|shipped)\b"
-    r"|^\W*(?:task|work|job)\s+(?:done|completed?|finished)\b|^\W*I(?:['\u2019]ve|\s+have)\s+finished\b", re.I)
+    r"|\bit['\u2019]s\s+all\s+done\b|^\W*we['\u2019]re\s+(?:all\s+)?(?:done|finished)\b"
+    r"|^\W*(?:task|work|job)\s+(?:done|completed?|finished)\b"
+    r"|^\W*I(?:['\u2019]ve|\s+have)\s+finished\b(?!\s+\w+ing\b)", re.I)
+_HEDGED = re.compile(r"\b(?:not|once|when|until|after|before|if|unless|says?|said|reports?|reported)\b", re.I)
+_HEADING = re.compile(r"(?:\s*#{1,6}[ \t][^\n]*\n)+")
 # Sentence ends: .!? (and closers) before a space, a blank line, a list or table line.
 _SENTENCE = re.compile(r"[.!?][\"')\]*_\u201d\u2019]*\s+|\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)]|\|)[ \t])")
 # Who is awaited: a sub-agent, a role, or what it hands back ("review" not in its pull-request senses).
@@ -135,7 +141,10 @@ _HOLD = re.compile(
     r"|(?:has|have)\s+(?:reported|finished|returned))\b|" + _DONE + r"\b)",
     re.I)
 # "I've started the reviewer. I'm waiting on its report.": the agent is named one sentence earlier.
-_HOLD_ITS = re.compile(r"\b(?:waiting\s+(?:on|for)|awaiting)\s+(?:its|their|it|them)\b", re.I)
+_ROLE = re.compile(r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?"
+                   r"|extractors?)\b(?!['\u2019])", re.I)
+_HOLD_ITS = re.compile(r"\b(?:waiting\s+(?:on|for)|awaiting)\s+(?:them\b|(?:its|their)\s+(?:[\w-]+\s+){0,2}"
+                       r"(?:reports?|findings|results?|updates?|messages?|repl(?:y|ies))\b)", re.I)
 # git commit / git push / gh pr, after any leading `cd DIR &&` or `git add ... &&`
 LEAD = re.compile(r"^(?:cd\s+[^&;|]+|git(?:\s+-C\s+\S+)?\s+add\b[^&;|]*)\s*(?:&&|;)\s*")
 SHIP = re.compile(r"^(?:git(?:\s+-C\s+\S+)?\s+(?:commit|push)\b|gh\s+pr\b)")
@@ -148,9 +157,9 @@ DENY = ("Synapse gate: {n} hands-on calls in this step at about {ctx} context (e
         "or on the user's next prompt.")
 WAIT = ("Synapse: a dispatched agent is still running. Rewrite your message: keep every result, "
         "answer, failure and question in it, and add one line naming what you are waiting for (only that "
-        "line if there is nothing else). The agent's report or the user's next message resumes you. Name "
-        "the wait once: a later routine hand-in gets the whole message `No change.` Verify the report "
-        "before calling the work done.")
+        "line if there is nothing else; shorten a long report to its outcome and where the details are). "
+        "The agent's report or the user's next message resumes you. Name the wait once: a later routine "
+        "hand-in gets the whole message `No change.` Verify the report before calling the work done.")
 CHECKPOINT = ("Synapse: the context is about {ctx} tokens. Run /synapse:checkpoint now (rewrite "
               "## Resume in EXECUTION.md, append to NOTES.md, `synapse checkpoint --stamp`), then "
               "finish your message.")
@@ -182,10 +191,13 @@ def _claim(path: Path) -> bool:
         return False
 
 
-def clear(paths, sid: str) -> None:
-    """Re-arm the deny gate (called with the nudge's count reset)."""
+def clear(paths, sid: str, keep_named: bool = False) -> None:
+    """Re-arm the deny gate and the wait ask (called with the nudge's count reset). keep_named, on a
+    person's prompt: that the wait has been named still holds until a dispatch or a SessionStart."""
     p = paths.context_state(sid)
     for f in p.parent.glob(f"{p.stem}.gate.*"):
+        if keep_named and f.name.endswith(".gate.named"):
+            continue
         try:
             f.unlink()
         except OSError:
@@ -387,7 +399,7 @@ def stop(paths, sid: str, data: dict) -> str:
 def waiting_text(msg: str) -> bool:
     """True when the message does not open as a finished-work report and one sentence of its
     prose names both a wait and an agent, a role, or its report or findings, or says it is waiting
-    on "its" or "them" right after a sentence that names the agent."""
+    on "its report" or "them" right after a sentence that names the agent."""
     if _DONE_LEAD.match(msg):
         return False
     text = _NEGATED.sub(" ", _QUOTE.sub(" ", _FENCE.sub(" ", msg)))
@@ -396,10 +408,10 @@ def waiting_text(msg: str) -> bool:
         s = " ".join(s.split())
         if not s:
             continue
-        named, plain = bool(_AGENT.search(s.replace("`", ""))), _INLINE.sub(" ", s)
-        if named and _HOLD.search(plain) or named_before and _HOLD_ITS.search(plain):
+        words, plain = s.replace("`", ""), _INLINE.sub(" ", s)
+        if _AGENT.search(words) and _HOLD.search(plain) or named_before and _HOLD_ITS.search(plain):
             return True
-        named_before = named
+        named_before = bool(_ROLE.search(words))
     return False
 
 
@@ -415,12 +427,17 @@ def says_waiting(data: dict) -> bool:
 def claims_finished(msg: str) -> bool:
     """True when the message opens by calling the work finished, or its first sentence says that
     everything is. A wording heuristic, English only."""
-    return bool(_DONE_LEAD.match(msg) or _ALL_DONE.search(_SENTENCE.split(msg.strip(), maxsplit=1)[0]))
+    if _DONE_LEAD.match(msg):
+        return True
+    heading = _HEADING.match(msg)
+    first = _SENTENCE.split(msg[heading.end() if heading else 0:].strip(), maxsplit=1)[0]
+    m = _ALL_DONE.search(first)
+    return bool(m) and not _HEDGED.search(first[:m.start()])
 
 
 def wait_ask(paths, sid: str, data: dict, s: dict) -> str:
     """Block once (the marker is cleared with the count) while a sub-agent runs, unless an
-    earlier message named the wait (gate.named, claimed in stop, cleared the same way) and this one
+    earlier message named the wait (gate.named, claimed in stop) and this one
     is not claims_finished, or says_waiting: the message does not open by calling the work
     finished and one sentence of its prose names both a wait and an agent, a role, or its report or
     findings. A wording heuristic."""
