@@ -12,6 +12,7 @@ from test_continuation import Base, usage_entry, write
 from test_agents import frontmatter, tool_set
 from test_hooks import BASH
 from test_nudge import CLI, PY_SH, bind_session, make_effort
+from test_prompts import AGENT, MACHINE, TASK
 
 import checkpoint
 import gate
@@ -23,7 +24,7 @@ REASON_5 = ("Synapse gate: 5 hands-on calls in this step at about 270k context (
             "costs about 27k base-equivalent). Brief the rest of this step to synapse:implementer "
             "(goal, files, failing command, done condition, attempt limit) or synapse:scout / "
             "synapse:researcher for searches, then read the report. This gate lifts after a "
-            "dispatch or on the next prompt.")
+            "dispatch or on the user's next prompt.")
 CKPT = ("Synapse: the context is about {} tokens. Run /synapse:checkpoint now (rewrite ## Resume "
         "in EXECUTION.md, append to NOTES.md, `synapse checkpoint --stamp`), then finish your "
         "message.")
@@ -90,11 +91,11 @@ class GateBase(Base):
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         return out is not None
 
-    def nudge(self, event, ctx=BIG, tool="Bash", sid="s1", ti=None):
+    def nudge(self, event, ctx=BIG, tool="Bash", sid="s1", ti=None, **extra):
         write(self.tr, [usage_entry(ctx)])
         return self.send({"session_id": sid, "hook_event_name": event, "tool_name": tool,
                           "tool_input": {"command": "make"} if ti is None else ti,
-                          "transcript_path": str(self.tr)})
+                          "transcript_path": str(self.tr), **extra})
 
 
 class SpawnGuardTests(GateBase):
@@ -422,6 +423,21 @@ class PreToolTests(GateBase):
                 self.set_count(5)
                 self.assertTrue(self.denied())
 
+    def test_long_run_of_hand_ins_denies_three_times_and_never_blocks(self):
+        """One hands-on call per hand-in, no dispatch: denied once at 5, 10 and 20 calls, every
+        retry goes through, nothing after; then a dispatch starts a new step."""
+        denied = []
+        for i in range(1, 31):
+            self.nudge("UserPromptSubmit", prompt=TASK if i % 2 else AGENT)
+            if self.denied():
+                denied.append(self.count_file().stat().st_size)
+                self.assertFalse(self.denied())   # the retry
+            self.nudge("PostToolUse")
+        self.assertEqual(denied, [5, 10, 20])
+        self.nudge("PostToolUse", tool="Agent")
+        self.assertFalse(self.count_file().exists())
+        self.assertFalse(self.denied())
+
     def test_dispatch_resets_through_real_counting(self):
         for _ in range(5):
             self.nudge("PostToolUse", ctx=10000)
@@ -642,7 +658,8 @@ class EffortFolderTests(GateBase):
 
 
 class WaitTests(GateBase):
-    """Stop: block once per prompt while background_tasks lists a running sub-agent."""
+    """Stop: block once while background_tasks lists a running sub-agent; a person's prompt or a
+    dispatch re-arms it, a hand-in does not."""
 
     def setUp(self):
         super().setUp()
@@ -656,6 +673,17 @@ class WaitTests(GateBase):
         self.assertIsNone(self.stop(RUNNING))
         self.nudge("UserPromptSubmit", ctx=10000)        # a new prompt re-arms it
         self.assertEqual(self.stop(RUNNING), {"decision": "block", "reason": WAIT})
+
+    def test_a_run_of_hand_ins_draws_one_block(self):
+        blocks = 0
+        for text in list(MACHINE.values()) * 2:
+            blocks += self.stop(RUNNING, last_assistant_message="Two of the five parts are in.") is not None
+            self.nudge("UserPromptSubmit", ctx=10000, prompt=text)
+        self.assertEqual(blocks, 1)
+        self.nudge("PostToolUse", ctx=10000, tool="Agent")   # a new dispatch: a new thing to wait for
+        self.assertIsNotNone(self.stop(RUNNING))
+        self.nudge("UserPromptSubmit", ctx=10000, prompt="how is it going?")
+        self.assertIsNotNone(self.stop(RUNNING))
 
     ROLES = ("agent", "sub-agent", "subagent", "scout", "implementer", "verifier", "researcher", "reviewer",
              "extractor")

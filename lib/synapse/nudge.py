@@ -9,8 +9,10 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    default 5; 0 turns it off), and again at twice and four times that, it adds
    one line telling the main session to brief the rest to a role. Synapse's own
    CLI calls and edits under .claude-work/ are not counted. A dispatch (Agent,
-   Task) or a new prompt resets the count (and re-arms gate.py's deny); calls
-   made inside a sub-agent (hook input has agent_id) are ignored, except by 7.
+   Task) or a person's prompt resets the count (and re-arms gate.py's deny and
+   wait ask); a machine prompt (prompts.is_machine: a hand-in from a sub-agent, a
+   background task or another session) does not. Calls made inside a sub-agent
+   (hook input has agent_id) are ignored, except by 7.
    When the context is at or above [gate] min_context, gate.py denies the next
    call instead and this line is not printed.
 2. Context nudge. After each matched tool call (Bash, PowerShell, Edit, Write,
@@ -23,21 +25,23 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    adds one line naming /synapse:checkpoint (advisory; gate.py's Stop gate
    blocks to ask for it). At most 3 times per session; re-armed when the
    context drops below 60% (after a compaction).
-3. Prompt digest. On every new prompt, one line (under 200 characters) saying
+3. Prompt digest. On a person's prompt, one line (under 200 characters) saying
    a step over about five tool calls or three files is a brief for a role, and
    that the Stop hook checks the final message. [nudge] digest = false turns it
    off. It comes before the resume-time line.
-4. Resume-time line. On a new prompt, if the last request was longer ago than
-   the prompt cache lives and the context is at least 60% of the window, says
-   what the request will rewrite.
+4. Resume-time line. On a person's prompt, if the last request was longer ago
+   than the prompt cache lives and the context is at least 60% of the window, says
+   what the request will rewrite. Its advice is for someone who stepped away, so
+   a machine prompt does not draw it.
 5. Resume pointer. At SessionStart after /compact or /clear, points at the
    ## Resume section of EXECUTION.md (pointers only).
 6. Efforts. In a project with .claude-work/efforts/, SessionStart prints the
    index of efforts before the resume pointer (after /clear, a session that
    ended with /clear a moment ago hands its effort over). A session with no
    binding is put on the project's only open effort when `current/` holds no
-   planning files (effort.auto_bind; it never replaces a binding). A new prompt marks
-   the session's binding active and says so once when its effort was closed.
+   planning files (effort.auto_bind; it never replaces a binding). Any prompt, a
+   machine's too, marks the session's binding active and says so once when its
+   effort was closed (the session must not go on writing to a closed folder).
    A write to an open effort's PLAN.md, EXECUTION.md or NOTES.md binds a
    session that is on none. Every step is silent on error.
 7. Reviewer helper nudge. Inside a synapse:reviewer sub-agent (agent_type), when
@@ -323,6 +327,9 @@ def handle(data: dict) -> str:
             second = ""
         return emit(event, first, second)
     elif event == "UserPromptSubmit":
+        import prompts
+        if prompts.is_machine(data.get("prompt")):
+            return emit(event, stale_line(paths, sid, data))
         reset(paths, sid)
         return emit(event, digest_line(paths),
                     continuation.resume_time_line(paths, data, sid),

@@ -69,13 +69,13 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 # context_window = 300000   # tokens; context nudge at 60% and 90% of it, and the resume-time line; 0 turns both off
 #                           # unset: Claude Code's auto-compact point (its window less 33k), else the
 #                           # model; lowered by the session's last auto-compaction (see README)
-# digest = true        # one line on every prompt: when to brief a role, and that the Stop hook checks the final message; false turns it off
+# digest = true        # one line on each of your prompts (not on hand-ins): when to brief a role, and that the Stop hook checks the final message; false turns it off
 
 [gate]
 # enabled = true       # PreToolUse: deny the next hands-on call once at [nudge] calls, 2x and 4x, above min_context
 # min_context = 0.5    # share of the context window the gate needs; below it the [nudge] reminder line runs instead
 # checkpoint = true    # Stop: ask once for /synapse:checkpoint at 60% and at 90% of the window
-# wait_for_agents = true  # Stop: once per prompt, ask to wait while a dispatched sub-agent is still running, unless the final message already names the wait and the agent
+# wait_for_agents = true  # Stop: once until your next prompt or a new dispatch, ask to wait while a dispatched sub-agent is still running, unless the final message already names the wait and the agent
 # A project's .synapse.toml may override [nudge] and [gate] keys for that project.
 
 [agents]

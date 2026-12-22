@@ -6,7 +6,7 @@ where a reminder line was not enough.
   synapse gate --hook   # PreToolUse (Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task), Stop
 
 1. Cost-aware deny (PreToolUse). When the hands-on count of the current step
-   (the nudge's count: reset by a dispatch or a new prompt) has reached
+   (the nudge's count: reset by a dispatch or a person's prompt) has reached
    [nudge] calls (default 5), twice or four times that, and the context is at
    least [gate] min_context of the window (default 0.5; the window from
    continuation.window_for), the next hands-on call is denied once with a
@@ -20,9 +20,10 @@ where a reminder line was not enough.
    most once at 60% and once at 90% per session; never when stop_hook_active
    is true; below 90% only when the session's planning folder exists.
 3. Wait for agents (Stop, after 2). When the Stop input's background_tasks
-   lists a sub-agent still running, block once per prompt asking the session
+   lists a sub-agent still running, block once asking the session
    to end the turn with one line naming what it waits for, then verify the
-   report when it resumes. The ask is skipped when the final message
+   report when it resumes. A person's prompt or a dispatch re-arms it; a hand-in
+   (prompts.is_machine) does not. The ask is skipped when the final message
    (last_assistant_message) does not open by calling the work finished (Done,
    Fixed, Finished, Shipped, Complete, Merged, Pushed) and one sentence of its
    prose names both a wait and an agent, a role, or its report or findings.
@@ -125,7 +126,7 @@ DENY = ("Synapse gate: {n} hands-on calls in this step at about {ctx} context (e
         "costs about {cost} base-equivalent). Brief the rest of this step to synapse:implementer "
         "(goal, files, failing command, done condition, attempt limit) or synapse:scout / "
         "synapse:researcher for searches, then read the report. This gate lifts after a dispatch "
-        "or on the next prompt.")
+        "or on the user's next prompt.")
 WAIT = ("Synapse: a dispatched agent is still running. End this turn with one line naming what you are "
         "waiting for; the agent's report or the user's next message resumes you. Verify the report before "
         "calling the work done, and if the agent asked a question, answer it or relay it.")
@@ -380,7 +381,7 @@ def says_waiting(data: dict) -> bool:
 
 
 def wait_ask(paths, sid: str, data: dict, s: dict) -> str:
-    """Block once per prompt (the marker is cleared with the count) while a sub-agent runs,
+    """Block once (the marker is cleared with the count) while a sub-agent runs,
     unless says_waiting: the message does not open by calling the work finished and one sentence
     of its prose names both a wait and an agent, a role, or its report or findings (no marker is
     claimed then). A wording heuristic."""

@@ -62,10 +62,10 @@ New planning in a project with no planning files starts an effort folder, and a 
 | Hook | What it does |
 |---|---|
 | SessionStart | Loads the rules and the platform notes, lists the project's Facts and, in a project with effort folders, its open efforts, reports archives never extracted and notes written by automatic extraction, starts a due team sync |
-| UserPromptSubmit | Adds a recall hint (up to three ranked snippets above a score threshold) and a one-line digest of the delegation rule |
-| PreToolUse | Above half the context window, denies the next hands-on call once at the fifth, tenth and twentieth call of a step and names the role to brief; the retry goes through, and a dispatch or a new prompt resets the count. On `Agent` and `Task` calls it also denies a Synapse role agent's dispatch outside its helpers |
+| UserPromptSubmit | Adds a recall hint (up to three ranked snippets above a score threshold) and a one-line digest of the delegation rule. A prompt that is only a hand-in from a sub-agent, a background task or another session gets neither |
+| PreToolUse | Above half the context window, denies the next hands-on call once at the fifth, tenth and twentieth call of a step and names the role to brief; the retry goes through, and a dispatch or your next prompt resets the count (a hand-in does not). On `Agent` and `Task` calls it also denies a Synapse role agent's dispatch outside its helpers |
 | PostToolUse, PostToolUseFailure | Below that threshold, a reminder at the same counts; a context-size line at 60% and 90% of the window |
-| Stop | The emission contract, with one rewrite; a checkpoint ask once at 60% and once at 90% of the window; a hold while a dispatched sub-agent is still running (skipped when the final message already names the wait and the agent) |
+| Stop | The emission contract, with one rewrite; a checkpoint ask once at 60% and once at 90% of the window; a hold while a dispatched sub-agent is still running, once until your next prompt or a new dispatch (skipped when the final message already names the wait and the agent) |
 | PreCompact | Guidance for the compaction summary: what to keep, which planning files exist, where the resume state is |
 | SessionEnd | The failsafe archive of the working files at exit, `/clear` and `/resume`, with no model call |
 
