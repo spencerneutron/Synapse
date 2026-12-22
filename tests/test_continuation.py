@@ -8,6 +8,7 @@ from pathlib import Path
 
 from helpers import LIB  # noqa: F401  (sets up sys.path and SYNAPSE_HOME)
 from test_nudge import bind_session, make_effort, run
+from test_prompts import NOTICE, TASK
 
 import continuation
 
@@ -238,6 +239,10 @@ class ResumeTime(Base):
                          "Synapse: idle 2 h since the last request, so the prompt cache has expired "
                          "and this request rewrites about 300k tokens. A /synapse:checkpoint before "
                          "stepping away keeps /clear free.")
+
+    def test_silent_on_a_machine_prompt(self):
+        self.assertIsNone(self.prompt(300000, 2 * 3600 + 60, prompt=TASK))
+        self.assertTrue(self.prompt(300000, 2 * 3600 + 60, prompt=NOTICE + "\nMerge both"))
 
     def test_silent_inside_ttl(self):
         self.assertIsNone(self.prompt(300000, 1800))

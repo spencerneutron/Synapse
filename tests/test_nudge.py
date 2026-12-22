@@ -13,6 +13,7 @@ from unittest import mock
 from helpers import LIB, ROOT
 
 from test_hooks import BASH
+from test_prompts import MACHINE, NOTICE, TASK
 
 PY_SH = ROOT / "lib" / "py.sh"
 CLI = ROOT / "lib" / "synapse" / "cli.py"
@@ -96,8 +97,31 @@ class NudgeTests(unittest.TestCase):
         self.assertIn("brief for a role", r["additionalContext"])
         self.assertEqual(self.run_calls(5), [5])
 
-    def prompt(self):
-        return self.send({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "x"})
+    def prompt(self, text="x"):
+        return self.send({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": text})
+
+    def test_machine_prompts_print_nothing_and_keep_the_count(self):
+        self.run_calls(3)
+        for name, text in MACHINE.items():
+            with self.subTest(name):
+                self.assertIsNone(self.prompt(text))
+                self.assertEqual(self.state().stat().st_size, 3)
+        self.assertEqual(self.run_calls(2), [2])   # the fifth call, hand-ins between
+        self.assertIsNone(self.prompt(TASK))
+        self.call(tool="Agent")                    # a dispatch still resets
+        self.assertFalse(self.state().exists())
+
+    def test_notice_before_a_persons_words_is_a_persons_prompt(self):
+        self.run_calls(3)
+        self.assertIn("brief for a role", self.prompt(NOTICE + "\nMerge both")["additionalContext"])
+        self.assertFalse(self.state().exists())
+
+    def test_prompt_missing_or_not_text_is_a_persons(self):
+        for extra in ({}, {"prompt": None}, {"prompt": [TASK]}):
+            self.run_calls(2)
+            out = self.send({"session_id": "s1", "hook_event_name": "UserPromptSubmit", **extra})
+            self.assertIn("brief for a role", out["additionalContext"])
+            self.assertFalse(self.state().exists())
 
     def test_digest_on_by_default(self):
         out = self.prompt()
@@ -488,8 +512,10 @@ class EffortNudgeTests(unittest.TestCase):
         text = self.start("compact")
         self.assertIn("This session is on none yet.", text)
         self.assertEqual(json.loads(f.read_text("utf-8"))["slug"], "alpha")   # not rebound
-        out = self.send(session_id="s1", hook_event_name="UserPromptSubmit", cwd=str(self.proj))
+        # said on a hand-in too: a session woken only by hand-ins must stop writing there
+        out = self.send(session_id="s1", hook_event_name="UserPromptSubmit", cwd=str(self.proj), prompt=TASK)
         self.assertIn("effort 'alpha' that this session was on is closed (done, archive A1)", out)
+        self.assertNotIn("brief for a role", out)
 
     def test_handoff_claimed_on_clear(self):
         make_effort(self.proj, "alpha", resume="# E\n## Resume\nnext\n")

@@ -6,7 +6,8 @@ hint.py — the automatic recall hint behind Synapse's UserPromptSubmit hook.
   synapse recall-hint --prompt "..." [--cwd DIR] [--json]   # try it by hand
 
 For each prompt: skip short prompts, slash commands, and harness events
-(prompts that start with a hyphenated tag, such as <task-notification>);
+(prompts that start with a hyphenated tag, such as <task-notification>; a
+<system-reminder> in front of a person's own words is dropped first);
 search the active store (hybrid); keep hits whose cosine score reaches
 [recall] min_score, at most max_hits, not already shown in this session;
 print them as additionalContext. Silent whenever anything is unavailable (auto off, no
@@ -32,6 +33,7 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import extract  # noqa: E402
 import paths  # noqa: E402
+import prompts  # noqa: E402
 import recall  # noqa: E402
 
 MIN_WORDS = 4
@@ -93,6 +95,7 @@ def render(hits: list[dict]) -> str:
 def find_hits(prompt: str, cwd: Path, session_id: str | None, remember: bool) -> list[dict]:
     r = paths.resolve(cwd=cwd)
     cfg = paths.settings()
+    prompt = prompts.own_text(prompt)
     if not cfg["recall_auto"] or not wants_hint(prompt) or not r.db.exists():
         return []
     conn = extract.db_connect(r.db)
