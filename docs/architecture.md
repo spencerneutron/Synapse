@@ -324,7 +324,8 @@ tools/            build_context.py (rebuilds hooks/context from instructions/),
                   run-evals.sh (guarded eval runner), run-bench.sh (with vs without Synapse),
                   eval-report.py, build_eval_home.py, live-check-share.sh, live-check-extract.sh,
                   live-check-compact.sh, live-check-nesting.sh, context-cost.py (cost share per transcript),
-                  emission-stats.py (Stop-hook verdicts)
+                  emission-stats.py (Stop-hook verdicts), usage-report.py (cost and behavior of
+                  multi-agent work per week, all sessions)
 tests/            unit tests (python -m unittest discover -s tests)
 evals/            claude plugin eval suite with a no-plugin baseline (core loop, role agents,
                   triggers, teams; run locally, results gitignored)

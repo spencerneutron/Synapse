@@ -99,7 +99,7 @@ The context marks sit on the auto-compaction point. `synapse setup --autocompact
 
 ## Cost
 
-Model turns cost money; hooks and the CLI run locally and cost nothing. Each main-session call re-reads the whole context, so a long hands-on loop in the main session is the expensive pattern, and the gate exists for that: a role runs the loop in a fresh, small context and sends back a report. `tools/context-cost.py` reads Claude Code transcripts and prints token and cost numbers per session; `tools/emission-stats.py` counts Stop-hook verdicts per turn.
+Model turns cost money; hooks and the CLI run locally and cost nothing. Each main-session call re-reads the whole context, so a long hands-on loop in the main session is the expensive pattern, and the gate exists for that: a role runs the loop in a fresh, small context and sends back a report. `tools/context-cost.py` reads Claude Code transcripts and prints token and cost numbers per session; `tools/emission-stats.py` counts Stop-hook verdicts per turn. `tools/usage-report.py` covers many sessions and their sub-agents at once: cost by tier and model per week, dispatches per role, what started the main session's turns, compactions, Stop blocks and waiting lines. It prints no project names or text unless asked to (`--show-names`).
 
 ## Checks
 
