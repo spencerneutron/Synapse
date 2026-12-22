@@ -36,6 +36,12 @@ Synapse gives every session are in `instructions/`, not here.
   tool; `gate.py`'s `HELPERS` table is the single list of who may dispatch
   whom, and a new pair needs a row there, the role body, `core.md`, and
   `tests/test_agents.py`.
+- **Long-lived roles** (`docs/architecture.md`, "Long-lived roles"): the body
+  carries the reporting contract word for word, a state file and the
+  `Replace me:` line. The context cap is a row in `nudge.py`'s `CAPS` and an
+  `[agents]` setting. A role that works beside the session's own work, so that
+  an ordinary answer need not wait for it, goes in `gate.py`'s `SIDE_ROLES`; one
+  that carries the session's work does not.
 - **Skills call the CLI** (`synapse …`), never script paths. Name new skills
   without a `synapse-` prefix; the plugin namespaces them.
 - **Non-destructive:** nothing may write outside the Synapse home, the
@@ -132,6 +138,9 @@ CLI against a throwaway home: `SYNAPSE_HOME=$(mktemp -d) bin/synapse setup`.
 `tools/live-check-nesting.sh --yes` checks a role agent's helper dispatch and the
 spawn guard against a live session (about $0.20 per run, capped at $1, measured 2026-12-08; a role that declines a forbidden dispatch by its own rule is reported as HELD;
 `--grade <folder>` re-grades a kept run for free).
+`tools/live-check-keeper.sh --yes` runs a keeper through batches, a repeat, a
+failing merge, its context cap and a replacement (about $0.50 per run, capped at
+$1.50; `--grade <folder>` re-grades a kept run for free).
 
 ## Usage report
 

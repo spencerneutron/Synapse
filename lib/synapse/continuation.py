@@ -62,9 +62,10 @@ def _tail_lines(path: str):
             yield carry
 
 
-def last_usage(transcript_path):
-    """Newest main-session assistant usage: {"context", "time", "ttl", "model"} or None."""
-    return scan(transcript_path)[0]
+def last_usage(transcript_path, sidechain=False):
+    """Newest main-session assistant usage: {"context", "time", "ttl", "model"} or None.
+    sidechain=True: the newest one of a sub-agent, from the sub-agent's own transcript."""
+    return scan(transcript_path, sidechain=sidechain)[0]
 
 
 def _prompt_line(e) -> bool:
@@ -100,7 +101,7 @@ def _turn_entry(e):
     return e if ok else None
 
 
-def scan(transcript_path, boundary=False, turn=None):
+def scan(transcript_path, boundary=False, turn=None, sidechain=False):
     """(usage, observed): the newest usage as in last_usage, and the preTokens of the
     newest compact_boundary in the tail if it was an auto-compaction (else None).
     The boundary lies behind the newest usage, so it is only looked for (reading on
@@ -108,7 +109,9 @@ def scan(transcript_path, boundary=False, turn=None):
 
     When turn is a list, the same pass reads on back to the turn's prompt (or the
     compact_boundary, or the tail cap) and appends the parsed Artifact tool_use and
-    tool_result entries of this turn to it, oldest first, for artifacts.from_turn."""
+    tool_result entries of this turn to it, oldest first, for artifacts.from_turn.
+
+    A sub-agent's entries are marked isSidechain: skipped, or with sidechain the only ones read."""
     observed = None
     mine = [] if turn is not None else None
     try:
@@ -155,7 +158,8 @@ def scan(transcript_path, boundary=False, turn=None):
                     e = json.loads(line)
                 except Exception:
                     continue
-            if not isinstance(e, dict) or e.get("type") != "assistant" or e.get("isSidechain") is True:
+            if not isinstance(e, dict) or e.get("type") != "assistant" \
+                    or (e.get("isSidechain") is True) != sidechain:
                 continue
             msg = e.get("message")
             usage = msg.get("usage") if isinstance(msg, dict) else None

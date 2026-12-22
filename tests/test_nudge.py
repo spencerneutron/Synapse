@@ -240,6 +240,62 @@ class NudgeTests(unittest.TestCase):
         self.call(tool="Agent", event="PostToolUse", **rev)
         self.assertFalse(f.exists())
 
+    def keeper(self, ctx, aid="k1", kind="synapse:keeper", name=None, side=True, **extra):
+        """One tool call inside an agent whose own transcript ends with a request of ctx tokens."""
+        main = self.home / "p" / "s1.jsonl"
+        own = main.with_suffix("") / "subagents" / (name or f"agent-{aid}.jsonl")
+        own.parent.mkdir(parents=True, exist_ok=True)
+        # The main session is far above the cap: its size must not be mistaken for the agent's.
+        main.write_text(json.dumps({"type": "assistant", "isSidechain": False, "message": {
+            "model": "claude-opus-5-6", "usage": {"input_tokens": 900000}}}) + "\n", "utf-8")
+        with own.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "isSidechain": side, "message": {
+                "model": "claude-sonnet-5-6",
+                "usage": {"input_tokens": 2, "cache_read_input_tokens": ctx - 1002,
+                          "cache_creation_input_tokens": 1000}}}) + "\n")
+        return self.call(tool="Edit", agent_id=aid, agent_type=kind, transcript_path=str(main), **extra)
+
+    def test_keeper_is_told_at_its_cap_and_each_further_quarter(self):
+        sizes = (20000, 59999, 60000, 61000, 74000, 75000, 76000, 90000)
+        self.assertEqual([c for c in sizes if self.keeper(c)], [60000, 75000, 90000])
+        self.setUp()
+        line = self.keeper(62400)["additionalContext"]
+        self.assertEqual(line, "Synapse: your context is about 62k tokens, at or past the 60k cap for your role. "
+                               "Finish the message in hand, write your state file, and end your report with the "
+                               "`Replace me:` line.")
+        self.assertIsNotNone(self.keeper(62400, aid="k2"))   # another keeper has its own markers
+        self.assertFalse(self.state().exists())              # the main session's count is untouched
+
+    def test_keeper_cap_line_is_armed_again_after_a_compaction(self):
+        self.assertIsNotNone(self.keeper(62000, aid="k2"))
+        self.assertEqual([c for c in (60000, 76000, 15000, 40000, 60000, 61000, 76000) if self.keeper(c)],
+                         [60000, 76000, 60000, 76000])
+        self.assertIsNone(self.keeper(62000, aid="k2"))      # another keeper's markers stay
+        self.assertIsNotNone(self.keeper(62000, aid="a-k2"))
+        self.assertIsNone(self.keeper(10000, aid="k2"))
+        self.assertIsNone(self.keeper(62000, aid="a-k2"))    # also one whose id ends in this one's
+
+    def test_a_small_cap_does_not_draw_a_line_on_every_call(self):
+        (self.home / "config.toml").write_text("[agents]\nkeeper_context = 10\n")
+        self.assertEqual([c for c in range(8000, 20000, 1000) if self.keeper(c)], [8000, 11000, 16000])
+
+    def test_keeper_cap_setting(self):
+        (self.home / "config.toml").write_text("[agents]\nkeeper_context = 0\n")
+        self.assertIsNone(self.keeper(500000))
+        (self.home / "config.toml").write_text("[agents]\nkeeper_context = 10000\n")
+        self.assertIsNotNone(self.keeper(10000))
+        (self.home / "config.toml").write_text("[agents]\nkeeper_context = -1\n")
+        self.assertIsNone(self.keeper(500000))
+
+    def test_no_cap_line_for_other_roles_or_without_the_agents_transcript(self):
+        for kind in ("synapse:implementer", "general-purpose", None, ["synapse:keeper"]):
+            self.assertIsNone(self.keeper(500000, kind=kind), kind)
+        self.assertIsNone(self.keeper(500000, name="elsewhere.jsonl", aid="k9"))
+        self.assertIsNone(self.keeper(500000, side=False, aid="k8"))   # not a sub-agent's entries
+        for aid in ("../agent-k1", "a/b", "a\\b", 7):
+            self.assertIsNone(self.keeper(500000, aid=aid, name="agent-x.jsonl"), aid)
+        self.assertIsNone(self.call(agent_id="k1", agent_type="synapse:keeper"))   # no transcript_path
+
     def test_prune_keeps_this_sessions_agent_files(self):
         st = self.home / "state"
         st.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,6 @@
 """
-nudge.py — hook-time reminders for the main session (1-6) and the reviewer's helper line (7), in one process.
+nudge.py — hook-time reminders for the main session (1-6), the reviewer's helper line (7) and a
+long-lived role's context cap (8), in one process.
 
   synapse nudge --hook   # PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart
 
@@ -14,7 +15,7 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    background task or another session) does not. Only a dispatch and SessionStart
    clear the marker that the wait has been named. SessionStart (also after a
    compaction) starts the count and those markers afresh. Calls made inside a
-   sub-agent (hook input has agent_id) are ignored, except by 7.
+   sub-agent (hook input has agent_id) are ignored, except by 7 and 8.
    When the context is at or above [gate] min_context, gate.py denies the next
    call instead and this line is not printed.
 2. Context nudge. After each matched tool call (Bash, PowerShell, Edit, Write,
@@ -53,6 +54,15 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    [nudge] calls it adds one line suggesting synapse:scout or synapse:verifier;
    the agent's own dispatch (Agent, Task) resets the count. Other sub-agents get
    no line. gate.py's spawn guard bounds what the reviewer may dispatch.
+8. Context cap of a long-lived role. An agent cannot see how large its own
+   context is. Inside a role listed in CAPS (synapse:keeper), after each matched
+   tool call, it reads the newest usage in that agent's own transcript; at the
+   cap ([agents] keeper_context, default 60000 tokens, 0 = off), and again at
+   each further quarter of it (at least CAP_STEP), it adds one line telling the
+   agent to write its state file and ask to be replaced; below the cap (after a
+   compaction) the line is armed again. The transcript's place beside the session's
+   is Claude Code's undocumented layout: when it is not there, no line, and the
+   role body's own count of messages is the fallback.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
@@ -216,6 +226,53 @@ def helper_line(paths, sid: str, data: dict) -> str:
     return ""
 
 
+# Roles that stay alive across many messages -> the setting that holds their context cap.
+CAPS = {"synapse:keeper": "agents_keeper_context"}
+CAP_STEP = 5000   # tokens; a small cap must not draw a line on every call
+CAP_LINE = ("Synapse: your context is about {ctx} tokens, at or past the {cap} cap for your role. Finish the "
+            "message in hand, write your state file, and end your report with the `Replace me:` line.")
+
+
+def agent_transcript(data: dict):
+    """The calling sub-agent's own transcript, or None. The hook input names only the session's;
+    Claude Code keeps an agent's beside it, in <session>/subagents/agent-<id>.jsonl."""
+    main, aid = data.get("transcript_path"), data.get("agent_id")
+    if not isinstance(main, str) or not isinstance(aid, str) or not aid \
+            or not all((c.isascii() and c.isalnum()) or c in "-_" for c in aid):
+        return None
+    return str(Path(main).with_suffix("") / "subagents" / f"agent-{aid}.jsonl")
+
+
+def cap_line(paths, sid: str, data: dict) -> str:
+    """Inside a long-lived role: a line at its context cap and at each further quarter of it
+    (at least CAP_STEP); armed again when the context is below the cap."""
+    key = CAPS.get(data.get("agent_type")) if isinstance(data.get("agent_type"), str) else None
+    if key is None:
+        return ""
+    cap = paths.settings()[key]
+    if cap == 0:
+        return ""
+    import continuation
+    u = continuation.last_usage(agent_transcript(data), sidechain=True)
+    if u is None:
+        return ""
+    ctx, aid = u["context"], data.get("agent_id")
+    if ctx < cap:
+        told = agent_file(paths, sid, aid, "cap*")
+        head, _, tail = told.name.partition("*")
+        for f in told.parent.glob(told.name):
+            if f.name[len(head):-len(tail)].isdigit():   # not an agent whose id ends in this one's
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+        return ""
+    import gate
+    if not gate._claim(agent_file(paths, sid, aid, f"cap{(ctx - cap) // max(cap // 4, CAP_STEP)}")):
+        return ""
+    return CAP_LINE.format(ctx=continuation._k(ctx), cap=continuation._k(cap))
+
+
 def count_call(paths, sid: str) -> int:
     path = paths.nudge_state(sid)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -326,7 +383,7 @@ def handle(data: dict) -> str:
             bind_from_edit(paths, data)
         if data.get("agent_id"):
             try:
-                return emit(event, helper_line(paths, sid, data))
+                return emit(event, helper_line(paths, sid, data), cap_line(paths, sid, data))
             except Exception:
                 return ""
         first = dispatch_line(paths, sid, data)

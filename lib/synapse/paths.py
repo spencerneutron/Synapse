@@ -75,12 +75,13 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 # enabled = true       # PreToolUse: deny the next hands-on call once at [nudge] calls, 2x and 4x, above min_context
 # min_context = 0.5    # share of the context window the gate needs; below it the [nudge] reminder line runs instead
 # checkpoint = true    # Stop: ask once for /synapse:checkpoint at 60% and at 90% of the window
-# wait_for_agents = true  # Stop: once until your next prompt, a new dispatch or a compaction, ask to wait while a dispatched sub-agent is still running, unless the final message already names the wait and the agent
+# wait_for_agents = true  # Stop: once until your next prompt, a new dispatch or a compaction, ask to wait while a dispatched sub-agent is still running, unless the final message already names the wait and the agent; while only a synapse:keeper runs, only for a claim of finished or merged work
 # A project's .synapse.toml may override [nudge] and [gate] keys for that project.
 
 [agents]
 # delegate = true      # let synapse:reviewer and synapse:implementer dispatch cheap helper sub-agents (PreToolUse guard); false denies every such dispatch
 # max_helpers = 6      # helper dispatches one role agent may make; 0 denies them all
+# keeper_context = 60000  # tokens at which a synapse:keeper is told to write its state file and ask to be replaced; 0 = never; a new keeper starts near 8000
 
 [continuation]
 # compact_guide = true     # PreCompact: guidance for the compaction summary; false prints nothing
@@ -196,6 +197,8 @@ def settings(cwd: Path | None = None) -> dict:
         "agents_delegate": value("agents", "delegate", True, lambda v: True, "true or false"),
         "agents_max_helpers": value("agents", "max_helpers", 6,
                                     lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
+        "agents_keeper_context": value("agents", "keeper_context", 60000,
+                                       lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
         "compact_guide": value("continuation", "compact_guide", True, lambda v: True, "true or false"),
         "extract_remind": value("extract", "remind", True, lambda v: True, "true or false"),
         "extract_accept": value("extract", "accept", "auto", lambda v: v in ("auto", "review"),
