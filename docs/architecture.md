@@ -309,9 +309,11 @@ per token and only the lead's larger context makes the difference.
 
 **At plan time** the rule in `core.md` decides: a deputy for a workstream of 5 or more
 verified briefs (10 from an Opus lead) or repeated fix rounds, or one for each of 3 or more
-workstreams of several briefs that run at once, 3 or 4 at a time at most. The numbers lie
-above the estimates, because a plan is a guess and a deputy that was not needed costs more
-than one that comes late. The rule names no context size, because a lead that plans has a
+workstreams of several briefs that run at once, 3 or 4 at a time at most. The 5 and the 10
+count briefs, not worker events, so they lie above the estimates: a plan is a guess, and a
+deputy that was not needed costs more than one that comes late. The rule for 3 or more
+workstreams is not a cost rule: each stream may be too small to pay for its deputy, but the
+reports of all of them would interleave in the lead, which has to keep them apart. The rule names no context size, because a lead that plans has a
 small context whatever comes: in the replay below, every session that briefed more
 implementers than the rule leaves to it was past 130,000 tokens by then. Step 7 of `/synapse:plan-session` has the questions for the
 estimate. Implementation does not go to a separate app session unless the user asks: one is
@@ -326,7 +328,7 @@ cannot see workstreams. What it sees, and how it uses it:
 | Its dispatches of verifier and reviewer | Not counted: a small change that is reviewed often is no workstream |
 | Hand-ins (`prompts.is_machine`) | Not counted: whether a result arrives as one depends on where the session runs, and it names no role |
 | The lead's model, from its newest answer | Which number applies. Below Opus the line suggests, for the user, a switch to Opus. A name that tells no family draws nothing |
-| The lead's context | At least `[nudge] deputy_min_context` (100,000), on every model: six small tasks in a small session are no workstream. A size that cannot be read, as right after a compaction, draws nothing |
+| The lead's context | At least `[nudge] deputy_min_context` (100,000), on every model: six small tasks in a small session are no workstream. A size that cannot be read, as right after a compaction, draws nothing, unless the setting is 0 |
 | A deputy that `gate.py` allowed in this session | No line: the lead knows the role |
 | A checkpoint that Synapse asked for in this turn and that is not written yet | No line now; it comes with a later brief, once the checkpoint is written, a prompt or hand-in starts a new turn, or the context is compacted |
 

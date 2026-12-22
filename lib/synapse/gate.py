@@ -449,10 +449,17 @@ def claim_switch(paths, sid) -> bool:
     return _claim(_marker(paths, sid, "switch"))
 
 
+def deputy_works(paths) -> bool:
+    """False when a deputy could dispatch nobody even under an Opus lead: the config refuses it, or
+    Claude Code allows one layer of agents. The suggestions ask this; the guard itself reads the config only."""
+    return not _closed(paths, None, None, DEPUTY)[0] \
+        and os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "").strip() != "1"
+
+
 def _switch_tip(paths, sid) -> str:
     """The end of LEAD_BELOW: with the suggestion once per session, and only when it is true."""
-    if _closed(paths, None, None, DEPUTY)[0]:
-        return "."   # on Opus the config would refuse the deputy
+    if not deputy_works(paths):
+        return "."
     try:
         return SWITCH if sid is None or claim_switch(paths, sid) else "."
     except OSError:

@@ -455,6 +455,8 @@ class DeputyGuardTests(GateBase):
             self.config(cfg)
             self.assertNotIn("switch", self.dispatch(sonnet), cfg)       # refused on Opus as well
         self.config("")
+        with mock.patch.dict(os.environ, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH="1"):
+            self.assertNotIn("switch", self.dispatch(sonnet))            # its workers could not start
         self.assertNotIn("switch", self.dispatch(self.call_entry("gateway-model")))
         self.assertIsNone(self.dispatch(opus))
         self.assertIn("switch this session to Opus", self.dispatch(sonnet))   # none of these spent it

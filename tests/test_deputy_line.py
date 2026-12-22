@@ -30,7 +30,6 @@ class Lead(unittest.TestCase):
         self.work = self.proj / ".claude-work" / "current"
         self.work.mkdir(parents=True)
         self.enterContext(mock.patch.dict(os.environ, SYNAPSE_HOME=str(self.home)))
-        os.environ.pop("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", None)
         self.model, self.ctx, self.lines, self.compacted = FABLE, 120000, [], False
 
     def config(self, text):

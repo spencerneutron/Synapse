@@ -122,8 +122,9 @@ Use this skill when:
    | Anything smaller, also when you are not sure | You brief the roles directly: the default |
 
    - A deputy costs its own start and its own reading, and saves you every
-     report and fix round. From Opus it saves less than from Fable, so the
-     workstream has to be larger.
+     report and fix round. From Opus it saves less than from Fable, so a single
+     workstream has to be larger. With 3 or more at once the reason is another:
+     their reports would mix in your context.
    - Below Opus there is no deputy (a hook refuses it): brief the roles
      directly, whatever the size.
    - Do not start a separate app session for implementation unless the user asks

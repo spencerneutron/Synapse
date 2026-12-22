@@ -363,8 +363,7 @@ def deputy_line(paths, sid: str, data: dict) -> str:
     u = continuation.last_usage(data.get("transcript_path"))
     if (u["context"] if u else 0) < s["nudge_deputy_min_context"]:
         return ""
-    if gate._closed(paths, None, None, gate.DEPUTY)[0] or checkpoint_open(paths, sid, data) \
-            or os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "").strip() == "1":
+    if not gate.deputy_works(paths) or checkpoint_open(paths, sid, data):
         return ""
     if lead not in gate.FRONTIER and not gate.claim_switch(paths, sid) or not gate._claim(told):
         return ""

@@ -14,7 +14,8 @@ LIB = ROOT / "lib" / "synapse"
 
 TMP = tempfile.mkdtemp(prefix="synapse-test-")
 os.environ["SYNAPSE_HOME"] = str(Path(TMP) / "home")
-for var in ("SYNAPSE_STORE", "SYNAPSE_VAULT", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"):
+for var in ("SYNAPSE_STORE", "SYNAPSE_VAULT", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+            "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"):
     os.environ.pop(var, None)
 # Claude Code's settings set the window the nudge and the gate derive (autocompact.py):
 # never read the real ones.
