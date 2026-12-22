@@ -367,7 +367,7 @@ class WaitingTests(Case):
         # 10 final messages (the sent-back one is out); lines 1, 2, 4, 7, 8, 9 wait
         self.assertEqual(self.finals(entries),
                          {"count": 10, "waiting_lines": 6, "waiting_pct": 60.0, "longest_run": 3,
-                          "no_change": 0})
+                          "no_change": 0, "waiting_or_no_change_pct": 60.0})
 
     def test_message_sent_back_by_two_hooks(self):
         entries = [user("a", origin="human"), asst(text="All done."),
@@ -534,6 +534,7 @@ class ReviewRegressionTests(Case):
         self.session(entries)
         got = self.total()["final_messages"]
         self.assertEqual((got["count"], got["waiting_lines"], got["longest_run"], got["no_change"]), (5, 2, 2, 2))
+        self.assertEqual((got["waiting_pct"], got["waiting_or_no_change_pct"]), (40.0, 80.0))
 
     def test_wait_wording(self):
         for text in (WAIT, "Still waiting for the merge.", "The verifier is still running.",

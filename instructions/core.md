@@ -74,8 +74,7 @@ logs or transient output.
 
 ## Token / Context Discipline
 
-- Do not restate large documents; load only relevant files and do not re-read
-  unchanged ones.
+- Load only relevant files; do not re-read unchanged ones or restate large ones.
 - Summarize findings before acting.
 - Cache conclusions in `PLAN.md` (Decision Log) instead of recomputing them.
 - When the user states a fact or a decision, write it to `PLAN.md` before
@@ -97,11 +96,11 @@ Prefer Synapse's role agents, which carry the rules for their job:
 | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
 
 - The main session conducts: dialogue, decisions, the planning files,
-  briefs, and reading reports. It keeps work that takes a handful of calls.
-  A step that needs more than about five tool calls or three files is a
-  brief for a role, not a step to run here: each main-session call re-reads
-  the whole context. Above half the context window, a Synapse gate denies a
-  call once at five, ten and twenty hands-on calls in a step: brief the rest.
+  briefs, and reading reports. A step that needs more than about five tool
+  calls or three files is a brief for a role, not a step to run here: each
+  main-session call re-reads the whole context. Above half the context window,
+  a Synapse gate denies a call once at five, ten and twenty hands-on calls in a
+  step: brief the rest.
 - Hand a run-test, read-log, fix loop to `synapse:implementer` with the
   failing command, the done condition, and an attempt limit; read its
   report, not the logs.
@@ -122,11 +121,12 @@ Prefer Synapse's role agents, which carry the rules for their job:
   the run disagree. Record what each wave returned in `EXECUTION.md`.
 - Reporting to another session: until you finish, only a milestone, deliverable
   or blocker, in five lines or fewer, paths instead of pasted content.
-- Relaying: tell the user only what they must act on or asked about, or a
+- Relaying: tell the user only what they must act on or asked for, or a
   milestone that changes the plan. An agent's failure, blocker or question
-  always reaches them. Never restate a report they have seen. Name what you
-  wait for once. A hand-in with none of these (routine progress) gets the
-  whole message `No change.`, nothing after it.
+  always reaches them, with what you did about it; so does the outcome when the
+  last agent finishes. Never restate a report they have seen. Name what you
+  wait for once. Only a hand-in that is surely routine gets the whole message
+  `No change.`, nothing after it.
 
 **Models.** The agents carry their models. Pass `model` on a call only with a
 reason: escalate one tier after a result fails verification twice, or the

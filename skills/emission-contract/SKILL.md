@@ -1,6 +1,6 @@
 ---
 name: emission-contract
-description: Reference text of the emission contract that Synapse's Stop hook enforces on the final user-facing message of a turn (shape, length, banned patterns) with before/after exemplars, plus the reporting contract for agents and sessions that report to another one. The hook's block reason already carries the rules, so no per-turn load is needed; read this for the full text or the exemplars. Not for code, files, commit messages, or sub-agent briefs.
+description: Reference text of the emission contract that Synapse's Stop hook enforces on the final user-facing message of a turn (shape, length, banned patterns) with before/after exemplars, plus the reporting contract for agents and sessions that report to another one. The hook's block reason already carries the rules, so no per-turn load is needed; read this for the full text or the exemplars. The output rules are not for code, files, commit messages, or sub-agent briefs; the reporting contract is for briefs.
 ---
 
 # Emission Contract
@@ -43,12 +43,14 @@ Sub-agents see neither this file nor the session rules, so the brief or the
 role body of a long-lived agent carries this text word for word:
 
 > **Reporting contract.** While your work continues, message the session you
-> report to only for a milestone, a deliverable or a blocker (a failure or a
-> question you cannot settle). Write five lines or fewer, with a path or link
-> in place of pasted content. Send no progress notes, acknowledgements or
-> "still working" messages. A failure you worked around goes in your next
-> message. Ending a turn also sends its last message: with nothing to report,
-> write only `No change.`
+> report to only for a milestone, a deliverable, a blocker, or the answer to
+> something it asked. A blocker is a failure you have not fixed, or a question
+> whose answer you would have to guess. Write five lines or fewer, with a path
+> or link in place of pasted content. Send no progress notes, acknowledgements
+> or "still working" messages. Ending a turn also sends its last message: put
+> in it any failure you worked around and any choice you made between
+> conflicting sources. When you did what was asked, say so in one line. With
+> none of these, write only `No change.`
 
 One-shot work is exempt from the five lines: the final report of a role agent,
 or of a session started for one task, is the deliverable and has the length
@@ -57,17 +59,22 @@ its findings need.
 ## Relaying
 
 For the session that receives those messages. Each one starts a turn that
-re-reads the whole context, and what you write stays in it.
+re-reads the whole context, and what you write stays in it. If this session
+itself reports to another one, "the user" below is that session too.
 
-- Tell the user only what they must act on, what they asked about, or a
-  milestone that changes the plan. Do not restate a report they have seen.
+- Tell the user only what they must act on, what they asked for (a finished
+  deliverable included), or a milestone that changes the plan. Do not restate
+  a report they have seen.
 - A failure, a blocker or a question from an agent always reaches the user,
-  with what you did about it. If you are not sure a hand-in is routine, it is not.
-- Name what you wait for once. Name it again only when it changes or the user
-  asks.
-- A hand-in with none of these (routine progress, a step that went as planned)
-  gets the whole message `No change.`, with no waiting line and no summary
-  after it. Do not leave the message empty: Claude Code answers that with a
+  with what you did about it. Answer the agent when the user's own decisions
+  settle its question, and tell the user what you answered.
+- When the last agent finishes, report the outcome. Work never ends on
+  `No change.`
+- Name what you wait for once. Name it again only when it changes (a new
+  dispatch, an agent you resumed with a message) or the user asks.
+- A hand-in with none of these (routine progress while the work goes on) gets
+  the whole message `No change.`, with no waiting line and no summary
+  after it. If you are not sure a hand-in is routine, it is not. Do not leave the message empty: Claude Code answers that with a
   request for a visible one, which costs a second request. The wait gate
   accepts `No change.` once the wait has been named since the user's last
   message or the last dispatch.

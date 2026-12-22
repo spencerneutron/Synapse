@@ -41,7 +41,8 @@ How it counts:
               not final
   no change   a final message that is only "No change.", the ending Synapse's rules
               give a routine hand-in. Counted apart from the waiting lines; it
-              neither extends nor breaks a run of them. Each one is still a turn
+              neither extends nor breaks a run of them. Each one is still a turn,
+              so compare "waiting or no change" between weeks
   long-lived  a sub-agent with 3 or more inbound messages (its brief not counted)
               or 3 or more hand-backs; --long-lived changes the number. An agent
               that never calls the hand-back tool counts each end of turn as one
@@ -832,7 +833,8 @@ def bucket_data(b, names, o):
         "nudges": {n: b.nudges[n] for n, _ in NUDGES if b.nudges[n]},
         "final_messages": {"count": b.finals, "waiting_lines": b.waiting,
                            "waiting_pct": share(b.waiting, b.finals), "longest_run": b.longest_wait,
-                           "no_change": b.no_change},
+                           "no_change": b.no_change,
+                           "waiting_or_no_change_pct": share(b.waiting + b.no_change, b.finals)},
         "long_lived": {"agents": len(rows), "share_of_agent_weighted_pct":
                        share(sum(a.tally.weighted for a in long_lived), sum(a.tally.weighted for a in b.agents)),
                        "rows": rows},
@@ -954,7 +956,8 @@ def render_bucket(title, b, top):
         f"\n    {n}: {c}" for n, c in b["nudges"].items()))
     f = b["final_messages"]
     out.append(f"  waiting lines: {f['waiting_lines']} of {f['count']} final messages ({f['waiting_pct']}%), "
-               f"longest run {f['longest_run']}; no-change endings: {f['no_change']}")
+               f"longest run {f['longest_run']}; no-change endings: {f['no_change']} "
+               f"(waiting or no change: {f['waiting_or_no_change_pct']}%)")
 
     lived = b["long_lived"]
     if lived["rows"]:

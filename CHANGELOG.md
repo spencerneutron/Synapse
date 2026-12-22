@@ -12,13 +12,15 @@ sessions.
 ### Added
 
 - **A reporting contract.** An agent or session that reports to another one
-  while it works writes only for a milestone, a deliverable or a blocker, in
-  five lines or fewer, with a path or link in place of pasted content. The text
+  while it works writes only for a milestone, a deliverable, a blocker or an
+  answer it was asked for, in five lines or fewer, with a path or link in place
+  of pasted content. The text
   to put in a long-lived agent's brief is in the `emission-contract` skill. The
   final report of one-shot work is exempt.
 - **A relay rule.** The session tells you only what you must act on, what you
-  asked about, or a milestone that changes the plan. A failure, blocker or
-  question from an agent always reaches you.
+  asked for, or a milestone that changes the plan. A failure, blocker or
+  question from an agent always reaches you, and so does the outcome when the
+  last agent finishes.
 - **`No change.`** is the whole message for a routine hand-in. A turn cannot
   end with no text: Claude Code answers an empty message with a request for a
   visible one, which costs one more request.
@@ -30,11 +32,19 @@ sessions.
 
 ### Changed
 
-- **The wait gate asks once, then only about claims of finished work.** After a
-  message has named what the session waits for, a relayed result, a question or
-  `No change.` ends the turn. A message that opens with "Done", "Fixed" or
-  similar while an agent runs is still sent back once. Your prompt, a new
-  dispatch or a SessionStart (a compaction too) starts this over.
+- **The wait gate stops asking once the wait has been named.** After that, a
+  relayed result, a question or `No change.` ends the turn. Only a message that
+  starts by calling the whole work finished ("Done", "Everything is complete")
+  while an agent runs is still sent back. There is at most one ask until your
+  prompt, a new dispatch or a SessionStart (a compaction too) starts this over;
+  a message that resumes an agent does not. **What this gives up:** the gate
+  reads wording, in English. Once the wait has been named, a claim in other
+  words ("Implemented and tested.") passes, and so does a claim after the one
+  ask is spent.
+- **The wait gate's rewrite keeps your answer.** It used to ask for one waiting
+  line, which could replace a result in `claude -p` output. It also accepts a
+  wait told in two sentences ("I started the reviewer. I'm waiting on its
+  report.").
 - **Hand-ins no longer count as your prompts.** A message from a sub-agent, a
   background task or another session used to draw the digest line, reset the
   hands-on count and re-arm the wait block, so waiting on several agents could

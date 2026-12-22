@@ -628,10 +628,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
-WAIT = ("Synapse: a dispatched agent is still running. End this turn with one line naming what you are "
-        "waiting for; if your message relayed an agent's failure, blocker or question, keep that in. The "
-        "agent's report or the user's next message resumes you. Name the wait once: a later routine "
-        "hand-in gets the whole message `No change.` Verify the report before calling the work done.")
+WAIT = ("Synapse: a dispatched agent is still running. Rewrite your message: keep every result, "
+        "answer, failure and question in it, and add one line naming what you are waiting for (only that "
+        "line if there is nothing else). The agent's report or the user's next message resumes you. Name "
+        "the wait once: a later routine hand-in gets the whole message `No change.` Verify the report "
+        "before calling the work done.")
 RUNNING = [{"id": "a1", "type": "subagent", "status": "running", "agent_type": "synapse:implementer",
             "description": "fix loop"}]
 
@@ -727,6 +728,8 @@ class WaitTests(GateBase):
         "Two agents are working in the background on the docs and the tests.",
         "Both agents are running. Their results decide the next step.",
         "Awaiting the reviewer's findings.",
+        "I've started the background tracker agent. I'm waiting on its updates.",
+        "Two scouts are out.\n\nWaiting for them.",
         "Blocked on the implementer's report.",
         "The scout hasn't reported yet; nothing else can start.",
         "The verifier hasn't come back yet.",
@@ -749,6 +752,9 @@ class WaitTests(GateBase):
         "The fix is in place. Tests are still failing on Windows.",
         "PR 41 is open; CI is still running.",
         "The PR is open and waiting for your review.",
+        "The PR is open. I'm waiting on its checks.",
+        "The reviewer finished. The PR is open. I'm waiting on its checks.",
+        "I briefed the scout. I'm not waiting for it.",
         "The PR is open and waiting for review.",
         "PR 212 is open and awaiting review.",
         "The fix is pushed. One review comment is still pending.",
@@ -823,8 +829,36 @@ class WaitTests(GateBase):
 
     def test_the_ask_does_not_cost_a_question_its_place(self):
         # -p output and a session's relayed report carry only the last message
-        self.assertIn("keep that in", gate.WAIT)
-        self.assertIn("failure, blocker or question", gate.WAIT)
+        self.assertIn("keep every result, answer, failure and question", gate.WAIT)
+
+    def test_claims_that_everything_is_finished_are_asked_after_the_wait_is_named(self):
+        claims = ("Everything is done; the PR is open.", "Everything's finished.", "All work is complete.",
+                  "All three slices are now merged.", "The work is done.", "Task complete.",
+                  "I've finished the migration.", "**All of it is done.** The PR is open.")
+        for msg in claims:
+            with self.subTest(msg=msg):
+                self.nudge("PostToolUse", ctx=10000, tool="Agent")
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
+                self.assertEqual(self.stop(RUNNING, last_assistant_message=msg),
+                                 {"decision": "block", "reason": WAIT})
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message=msg))   # one ask between re-arms
+
+    def test_a_part_that_finished_is_not_a_claim_of_finished_work(self):
+        self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
+        for msg in ("The parser slice is done; 14 tests pass.", "Slice two is merged.",
+                    "The scout found nothing. After the merge everything is done."):
+            with self.subTest(msg=msg):
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message=msg))
+
+    def test_a_wait_named_in_a_message_another_ask_holds_counts(self):
+        self.config("[nudge]\ncontext_window = 10000\n")
+        out = self.stop(RUNNING, last_assistant_message=self.PASS[0])
+        self.assertIn("/synapse:checkpoint", out["reason"])
+        self.assertIsNone(self.stop(RUNNING, last_assistant_message="No change."))
+
+    def test_the_line_a_block_drew_counts(self):
+        self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0], stop_hook_active=True))
+        self.assertIsNone(self.stop(RUNNING, last_assistant_message="No change."))
 
     def test_checkpoint_ask_comes_first_for_waiting_message(self):
         self.config("[nudge]\ncontext_window = 10000\n")
