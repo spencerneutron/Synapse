@@ -95,7 +95,7 @@ it harvests finished agents' results from disk before anything is relaunched.
 | Hooks | `synapse archive --auto --hook` (SessionEnd) | Failsafe for a session that ends without `/synapse:end-session`: copies the session's planning folder (`.claude-work/current/` or its effort's folder) into the store as it stands at exit, `/clear` and a `/resume` switch: no model call, about 60 ms inside Claude Code's shared 1.5 s SessionEnd budget; skips when nothing changed; `[extract] on_exit = true` then starts a detached headless extraction (off by default) |
 | Hooks | `synapse recall-hint` (UserPromptSubmit), `synapse pending --hook` and `synapse shared hook` (SessionStart) | Automatic recall hints, the extraction reminder, the count of notes automatic extraction wrote (`synapse extract review`), and the team sync (started in the background); all fail silently |
 | Hooks | `synapse compact-guide --hook` (PreCompact) | Tells the compaction summary what to keep and drop; defers to the user's `/compact` text; never blocks; fails silently |
-| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced. One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
+| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced; once per session, after many implementer briefs of the main session, one line suggesting a `synapse:deputy`, or below Opus a switch to Opus (see [When to use one](#when-to-use-a-deputy)). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
 | CLI | `bin/synapse` → `lib/synapse/` | On the Bash PATH from any folder: `where`, `setup` (incl. `--autocompact`), `doctor`, `archive` (incl. `--auto --hook`), `recall`, `recall-check`, `recall-hint`, `pending`, `facts`, `compact-guide`, `nudge`, `gate`, `checkpoint`, `extract` (incl. `upgrade`, `supersede`, `check-candidates`, `review`), `vault`, `share` (`scrub`, `lint`, `add`), `shared` (`init`, `join`, `sync`, `status`, `retract`, `push`), `backfill`, `migrate`; `lib/py.sh` finds Python 3.11+ |
 | Resolver | `lib/synapse/paths.py` | The only code that decides locations: home, store, project, archive, DB, vault, the efforts folder and each session's effort binding |
 | Efforts | `lib/synapse/effort.py`, `effort_migrate.py` | `synapse effort`: one folder per effort under `.claude-work/efforts/<slug>/` with a CLI-written `effort.json` (status); a per-session binding file in `state/` so the hooks and `synapse archive` and `checkpoint` use the session's effort; `migrate` splits a large `current/PLAN.md`. The SessionStart nudge prints the index of open efforts, derived from the `effort.json` files |
@@ -242,8 +242,10 @@ a frontier model. The hook (`gate.py`, 5) decides at the dispatch:
   Claude Code writes about 0.1 s after the hook starts. The newest entry before it is
   no answer: on a first turn there is none, and after a `/model` switch it names the
   old model.
-- Below Opus the reason suggests, once, to switch the session to Opus, and says to
-  brief the roles directly otherwise.
+- Below Opus the reason says to brief the roles directly, and suggests a switch of the
+  session to Opus. Only one Synapse line per session suggests that: this one or the
+  nudge's ([below](#when-to-use-a-deputy)). It is left out when the config would refuse
+  the deputy on Opus too.
 - A model it cannot tell (an unknown name, no transcript, an error) is refused too.
   Synapse's hooks otherwise let a call pass when they cannot decide. Here a wrong
   refusal costs a retry or a wave without a deputy, and a wrong pass breaks the one
@@ -293,6 +295,60 @@ ask the user instead of starting the next deputy.
 
 **The wait gate.** A running deputy carries the session's own work, so it is not in
 `SIDE_ROLES`: the lead is asked once to name the wait, and may not call the work done.
+
+### When to use a deputy
+
+A deputy costs its own start and its own reading on Opus. It saves the lead every report,
+verification and fix round of the workstream, each of which would re-read the lead's
+whole context. In a small session that costs more than it saves, so direct briefs are the
+default. The estimates behind the numbers, which are not measurements: under a Fable lead
+a deputy pays from about 5 worker events on (a brief, a report, a verification or a fix
+round is one each); under an Opus lead from about 10 to 15, and only when the lead's
+context is above about 100,000 tokens, because there the lead and the deputy cost the same
+per token and only the lead's larger context makes the difference.
+
+**At plan time** the rule in `core.md` decides: a deputy for a workstream of 5 or more
+verified briefs (10 from an Opus lead) or repeated fix rounds, or one for each of 3 or more
+workstreams of several briefs that run at once, 3 or 4 at a time at most. The 5 and the 10
+count briefs, not worker events, so they lie above the estimates: a plan is a guess, and a
+deputy that was not needed costs more than one that comes late. The rule for 3 or more
+workstreams is not a cost rule: each stream may be too small to pay for its deputy, but the
+reports of all of them would interleave in the lead, which has to keep them apart. The rule names no context size, because a lead that plans has a
+small context whatever comes: in the replay below, every session that briefed more
+implementers than the rule leaves to it was past 130,000 tokens by then. Step 7 of `/synapse:plan-session` has the questions for the
+estimate. Implementation does not go to a separate app session unless the user asks: one is
+hard to steer, can change the same files, and makes the user track which session holds what.
+
+**While the work runs** the nudge hook adds one line when the plan was too small. A hook
+cannot see workstreams. What it sees, and how it uses it:
+
+| Signal | Use |
+|-|-|
+| The lead's successful dispatches of `synapse:implementer` | Counted. A fix round is a new brief, so it counts. The line comes with the first one past `[nudge] deputy_after_fable` (5) or `deputy_after_opus` (10): the work went on after as many briefs as the rule leaves to the lead |
+| Its dispatches of verifier and reviewer | Not counted: a small change that is reviewed often is no workstream |
+| Hand-ins (`prompts.is_machine`) | Not counted: whether a result arrives as one depends on where the session runs, and it names no role |
+| The lead's model, from its newest answer | Which number applies. Below Opus the line suggests, for the user, a switch to Opus. A name that tells no family draws nothing |
+| The lead's context | At least `[nudge] deputy_min_context` (100,000), on every model: six small tasks in a small session are no workstream. A size that cannot be read, as right after a compaction, draws nothing, unless the setting is 0 |
+| A deputy that `gate.py` allowed in this session | No line: the lead knows the role |
+| A checkpoint that Synapse asked for in this turn and that is not written yet | No line now; it comes with a later brief, once the checkpoint is written, a prompt or hand-in starts a new turn, or the context is compacted |
+
+The line comes at most once per session, also over a compaction or a resume, and never in
+a sub-agent. It is worded as a condition ("if one workstream still has several briefs
+ahead") and as advice to the lead, not news for the user, because the count can be wrong
+both ways:
+
+- It can come in a long session of small, unrelated tasks, or for one wide wave with
+  nothing after it.
+- It misses fix rounds sent to a finished implementer with `SendMessage`, briefs to a
+  `general-purpose` agent, and the work the lead does itself.
+- A session whose files in `state/` were pruned after 7 idle days starts again at zero.
+
+In a one-off replay (its script is not in this repository) over the 140 main sessions on one
+machine that had dispatched agents, the defaults draw the line in 17. In 15 of them the lead briefed more implementers after it,
+in 13 at least three more. Counting verifiers and reviewers too would draw it in 26: 4 of
+those had fewer than 5 implementer briefs, and in 7 none followed. The replay leaves out
+the hold for a checkpoint. It shows when the line comes, not that a deputy would have cost
+less.
 
 ---
 
@@ -401,7 +457,7 @@ flowchart TD
         HO["Hands-on calls<br/>(a handful, main session)"]:::model
         GT{"PreToolUse gate · synapse gate --hook<br/>6th hands-on edit above the<br/>context threshold?"}:::hook
         PT["PostToolUse nudge · synapse nudge --hook<br/>context marks 60% / 90% of the compaction point"]:::hook
-        WV["Wave of role agents<br/>synapse:implementer · verifier · researcher ·<br/>reviewer · scout — one writer per file set<br/>synapse:keeper — one stream, kept by message"]:::agent
+        WV["Wave of role agents<br/>synapse:implementer · verifier · researcher ·<br/>reviewer · scout — one writer per file set<br/>synapse:keeper — one stream, kept by message<br/>synapse:deputy — one large workstream, briefs the others"]:::agent
         VL{"Claim verified?<br/>run its validation once; read the diff<br/>only when report and run disagree"}:::model
         FB["Re-evaluate, simplify,<br/>log the blocker in PLAN.md"]:::model
         UP["Log the result in EXECUTION.md;<br/>durable decisions to PLAN.md"]:::model
@@ -503,7 +559,7 @@ templates/        PLAN.md, EXECUTION.md, NOTES.md
 tools/            build_context.py (rebuilds hooks/context from instructions/),
                   run-evals.sh (guarded eval runner), run-bench.sh (with vs without Synapse),
                   eval-report.py, build_eval_home.py, live-check-share.sh, live-check-extract.sh,
-                  live-check-compact.sh, live-check-nesting.sh, live-check-keeper.sh, context-cost.py (cost share per transcript),
+                  live-check-compact.sh, live-check-nesting.sh, live-check-keeper.sh, live-check-deputy.sh, context-cost.py (cost share per transcript),
                   emission-stats.py (Stop-hook verdicts), usage-report.py (cost and behavior of
                   multi-agent work per week, all sessions)
 tests/            unit tests (python -m unittest discover -s tests)

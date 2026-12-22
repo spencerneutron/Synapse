@@ -5,6 +5,8 @@ import os
 import re
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT
 
@@ -287,6 +289,35 @@ class AgentTests(unittest.TestCase):
         # What the lead reads when `Replace me:` comes.
         self.assertIn("a routine step", fields["description"])
         self.assertIn("a question above the line does", fields["description"])
+
+    def test_when_to_use_a_deputy_is_the_same_everywhere(self):
+        import paths
+        def flat(path):
+            return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, SYNAPSE_HOME=home):
+            s = paths.settings(cwd=Path(home))
+        fable, opus, floor = (s[f"nudge_deputy_{k}"] for k in ("after_fable", "after_opus", "min_context"))
+        core, skill = flat("instructions/core.md"), flat("skills/plan-session/SKILL.md")
+        self.assertIn(f"when it will take {fable} or more verified briefs ({opus} if you run on Opus) or repeated "
+                      "fix rounds, or when 3 or more, each of several briefs, run at once: one deputy each, "
+                      "at most 4 at a time", core)
+        self.assertIn("No separate app session for implementation unless the user asks", core)
+        self.assertIn("A repetitive stream goes to a keeper", core)
+        self.assertIn("Take the first row that fits", skill)   # so that small streams at once have one answer
+        self.assertIn(f"| {fable} or more verified briefs ({opus} if you run on Opus), or repeated fix rounds |", skill)
+        self.assertIn("| 3 or more workstreams at once, each of several briefs (3 or more) |", skill)
+        self.assertIn(f"{fable} or more verified briefs ({opus} for an Opus lead) or repeated fix rounds, or for each "
+                      "of 3 or more workstreams of several briefs that run at once",
+                      frontmatter(AGENTS / "deputy.md")[0]["description"])
+        for doc in ("README.md", "docs/architecture.md"):
+            text = flat(doc)
+            self.assertIn(f"{fable} or more verified briefs ({opus} ", text, doc)
+            self.assertIn("workstreams of several briefs that run at once", text, doc)
+            self.assertIn("app session", text, doc)
+        self.assertIn(f"after more than {fable} implementer briefs on Fable or {opus} on Opus, and from {floor:,} "
+                      "tokens of context on", flat("README.md"))
+        for line in (f"deputy_after_fable = {fable} ", f"deputy_after_opus = {opus} ", f"deputy_min_context = {floor} "):
+            self.assertIn(line, flat("INSTALL.md"))
 
     def test_core_rules_keep_failures_and_questions_visible(self):
         core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())

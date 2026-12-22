@@ -3,8 +3,8 @@
 <!-- /synapse:checkpoint writes a "## Resume" section right after the title.
 The active task and its immediate steps. Update often. Standing rules and
 decisions live in PLAN.md. Each step names who runs it: implementer, verifier,
-researcher, reviewer, scout (the synapse: roles), general-purpose (a browser
-or MCP step), or main. A step without a role is a brief to write, not a step
+researcher, reviewer, scout, deputy (a whole workstream), keeper (a repetitive
+stream) (the synapse: roles), general-purpose (a browser or MCP step), or main. A step without a role is a brief to write, not a step
 to run. -->
 
 ## Status

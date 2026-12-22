@@ -441,10 +441,37 @@ class DeputyGuardTests(GateBase):
         for model in ("claude-sonnet-5-6", "claude-haiku-5-5", "us.anthropic.claude-sonnet-4-5-v1:0",
                       "claude-3-5-sonnet-20241022", "claude-instant-1.2"):
             with self.subTest(model=model):
-                reason = self.dispatch(self.call_entry(model))
+                reason = self.dispatch(self.call_entry(model), session_id=model)
                 self.assertIn(f"runs on {model}.", reason)
                 self.assertIn("switch this session to Opus", reason)
                 self.assertIn("Brief synapse:implementer", reason)
+                again = self.dispatch(self.call_entry(model), session_id=model)   # suggested once per session
+                self.assertIn(f"runs on {model}. Brief synapse:implementer", again)
+                self.assertNotIn("switch", again)
+
+    def test_no_suggestion_that_would_not_help(self):
+        sonnet, opus = self.call_entry("claude-sonnet-5-6"), self.call_entry("claude-opus-5-6")
+        for cfg in ("[agents]\ndelegate = false\n", "[agents]\ndeputy_dispatches = 0\n", "[agents\n"):
+            self.config(cfg)
+            self.assertNotIn("switch", self.dispatch(sonnet), cfg)       # refused on Opus as well
+        self.config("")
+        with mock.patch.dict(os.environ, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH="1"):
+            self.assertNotIn("switch", self.dispatch(sonnet))            # its workers could not start
+        self.assertNotIn("switch", self.dispatch(self.call_entry("gateway-model")))
+        self.assertIsNone(self.dispatch(opus))
+        self.assertIn("switch this session to Opus", self.dispatch(sonnet))   # none of these spent it
+
+    def test_state_that_cannot_be_written_still_refuses(self):
+        with mock.patch.object(gate, "_claim", side_effect=PermissionError):
+            self.assertIn("switch this session to Opus", self.dispatch(self.call_entry("claude-sonnet-5-6")))
+            self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6")))
+
+    def test_tiers(self):
+        for model, want in (("claude-fable-5-2", "fable"), ("claude-mythos-5-2", "fable"), ("opus", "opus"),
+                            ("claude-opus-5-6[1m]", "opus"), ("claude-fable-or-opus", "opus"), ("Claude-Sonnet-5-6", "below"),
+                            ("claude-haiku-5-5", "below"), ("sonnet-or-fable", ""), ("opusplan", ""), ("gpt-4o", ""),
+                            ("", ""), (None, ""), (5, "")):
+            self.assertEqual(gate.tier(model), want, model)
 
     def test_the_model_is_that_of_this_very_call(self):
         # Seen live: at the hook's start the transcript ends with the turn before a /model switch.

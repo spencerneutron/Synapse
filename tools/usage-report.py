@@ -149,6 +149,8 @@ NUDGES = (("digest line", re.compile(r"Synapse: a step over about")),
           ("review shell count", re.compile(r"Synapse: \d+ shell calls")),
           ("context size", re.compile(r"Synapse: the context is about")),
           ("role context cap", re.compile(r"Synapse: your context is about")),
+          ("deputy suggestion", re.compile(r"Synapse: this session has now briefed \d+ implementers itself\. If")),
+          ("Opus suggestion", re.compile(r"Synapse: this session has now briefed \d+ implementers itself\. On Opus")),
           ("idle cache", re.compile(r"Synapse: idle ")),
           ("recall hint", re.compile(r"Synapse recall \(automatic\)")),
           ("other Synapse", re.compile(r"Synapse")))
