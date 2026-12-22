@@ -629,8 +629,9 @@ if __name__ == "__main__":
 
 
 WAIT = ("Synapse: a dispatched agent is still running. End this turn with one line naming what you are "
-        "waiting for; the agent's report or the user's next message resumes you. Verify the report before "
-        "calling the work done, and if the agent asked a question, answer it or relay it.")
+        "waiting for; if your message relayed an agent's failure, blocker or question, keep that in. The "
+        "agent's report or the user's next message resumes you. Name the wait once: a later routine "
+        "hand-in gets the whole message `No change.` Verify the report before calling the work done.")
 RUNNING = [{"id": "a1", "type": "subagent", "status": "running", "agent_type": "synapse:implementer",
             "description": "fix loop"}]
 
@@ -794,6 +795,36 @@ class WaitTests(GateBase):
         self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
         self.assertEqual(self.stop(RUNNING, last_assistant_message="Done. The PR is open."),
                          {"decision": "block", "reason": WAIT})
+
+    HAND_IN_ENDINGS = ("No change.", "Row 4 has two owners in the sources, Ana and Ben. Which one is right?",
+                       "The migration is merged; 14 tests pass.")
+
+    def test_hand_in_endings_pass_once_the_wait_is_named(self):
+        for msg in self.HAND_IN_ENDINGS:
+            with self.subTest(msg=msg):
+                self.nudge("PostToolUse", ctx=10000, tool="Agent")
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
+                for text in MACHINE.values():
+                    self.nudge("UserPromptSubmit", ctx=10000, prompt=text)
+                    self.assertIsNone(self.stop(RUNNING, last_assistant_message=msg))
+        # it spends nothing: a claim of finished work is still asked about
+        self.assertIsNotNone(self.stop(RUNNING, last_assistant_message="Done. The PR is open."))
+
+    def test_no_change_does_not_replace_the_first_waiting_line(self):
+        rearms = (("PostToolUse", {"tool": "Agent"}), ("UserPromptSubmit", {"prompt": "how is it going?"}),
+                  ("SessionStart", {"source": "compact", "cwd": str(self.proj)}))
+        for event, kw in rearms:
+            with self.subTest(event=event):
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message=self.PASS[0]))
+                self.nudge(event, ctx=10000, **kw)
+                self.assertEqual(self.stop(RUNNING, last_assistant_message="No change."),
+                                 {"decision": "block", "reason": WAIT})
+                self.assertIsNone(self.stop(RUNNING, last_assistant_message="No change."))   # asked once
+
+    def test_the_ask_does_not_cost_a_question_its_place(self):
+        # -p output and a session's relayed report carry only the last message
+        self.assertIn("keep that in", gate.WAIT)
+        self.assertIn("failure, blocker or question", gate.WAIT)
 
     def test_checkpoint_ask_comes_first_for_waiting_message(self):
         self.config("[nudge]\ncontext_window = 10000\n")

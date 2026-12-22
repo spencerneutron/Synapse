@@ -1,5 +1,75 @@
 # Changelog
 
+## 2.11.0 — 2026-12-22 — Quieter multi-agent sessions
+
+No store schema change. A session that waits on several agents used to spend
+much of its cost on turns nobody asked for: each hand-in drew hook lines and
+one more "waiting on" message. This release cuts the hook noise, sets rules for
+what agents report and what the session passes on, and makes the implementer
+start smaller. Update with `claude plugin update synapse@synapse` and start new
+sessions.
+
+### Added
+
+- **A reporting contract.** An agent or session that reports to another one
+  while it works writes only for a milestone, a deliverable or a blocker, in
+  five lines or fewer, with a path or link in place of pasted content. The text
+  to put in a long-lived agent's brief is in the `emission-contract` skill. The
+  final report of one-shot work is exempt.
+- **A relay rule.** The session tells you only what you must act on, what you
+  asked about, or a milestone that changes the plan. A failure, blocker or
+  question from an agent always reaches you.
+- **`No change.`** is the whole message for a routine hand-in. A turn cannot
+  end with no text: Claude Code answers an empty message with a request for a
+  visible one, which costs one more request.
+- **`tools/usage-report.py`**: cost and behavior of multi-agent work per week,
+  from Claude Code transcripts: cost by tier and model, dispatches per role,
+  what started the main session's turns, compactions, Stop blocks, nudges,
+  waiting lines, no-change endings and long-lived agents. It prints no project
+  names or text unless asked to.
+
+### Changed
+
+- **The wait gate asks once, then only about claims of finished work.** After a
+  message has named what the session waits for, a relayed result, a question or
+  `No change.` ends the turn. A message that opens with "Done", "Fixed" or
+  similar while an agent runs is still sent back once. Your prompt, a new
+  dispatch or a SessionStart (a compaction too) starts this over.
+- **Hand-ins no longer count as your prompts.** A message from a sub-agent, a
+  background task or another session used to draw the digest line, reset the
+  hands-on count and re-arm the wait block, so waiting on several agents could
+  block the session once per hand-in. Now only your prompts, new dispatches and
+  a SessionStart do that. The line about a closed effort still appears on any
+  prompt.
+- **`synapse:implementer` has a tools allowlist.** It used to load every tool,
+  deferred tool name and skill of the session. On one machine with many
+  connectors, its first request fell from about 40k tokens to 13k in a headless
+  session. It keeps the edit tools (notebooks included), Bash and PowerShell,
+  Grep and Glob, `Monitor`, `TaskStop`, and `Agent` for `synapse:scout`.
+- **Behavior change:** the implementer has no browser, web, MCP or Skill tools.
+  It lists checks that need them under Unverified; the main session or a
+  `general-purpose` agent runs them. To keep one MCP server in an implementer,
+  see INSTALL.md, Troubleshooting.
+
+### Fixed
+
+- **The dispatch gate works again after a compaction.** SessionStart cleared the
+  hands-on count but kept the spent markers, so the gate stayed silent until
+  your next prompt.
+- **Recall hints behind a linked-session notice.** A prompt that the desktop app
+  had put a `<system-reminder>` in front of got no hint. It is now searched by
+  your own words.
+- `tools/context-cost.py` no longer stops on a malformed number or date in a
+  transcript.
+
+### Checked, and not
+
+- Live, in headless sessions on Opus and Sonnet with one background agent:
+  routine hand-ins ended with `No change.`, and the agent's question and failure
+  were relayed. These are single runs, not a measurement; the effect on a large
+  multi-agent week is not measured yet.
+- Nothing was run on a real Windows machine; CI runs the unit tests there.
+
 ## 2.10.1 — 2026-12-08 — The hook launcher remembers its Python
 
 No store schema change. Addresses issue #36: on a loaded Windows machine

@@ -2,6 +2,7 @@
 the core rules name every role."""
 
 import os
+import re
 import tempfile
 import unittest
 
@@ -189,6 +190,29 @@ class AgentTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertNotIn("## Delegation", body)
                 self.assertNotIn("synapse:", body.replace("synapse:extractor", ""))
+
+    def test_reporting_contract_is_copied_word_for_word(self):
+        # The skill holds the one text; a role that reports while it works carries it unchanged.
+        def contract(text):
+            text = " ".join(text.replace("\n> ", "\n").split())
+            found = re.search(r"\*\*Reporting contract\.\*\*.*?write only `No change\.`", text)
+            return found and found[0]
+        skill = contract((ROOT / "skills" / "emission-contract" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertTrue(skill)
+        for term in ("milestone", "deliverable", "blocker", "failure", "question", "ive lines or fewer"):
+            self.assertIn(term, skill)
+        for role in EXPECTED:
+            _, body = frontmatter(AGENTS / f"{role}.md")
+            if "eporting contract" in body:
+                with self.subTest(role=role):
+                    self.assertEqual(contract(body), skill)
+
+    def test_core_rules_keep_failures_and_questions_visible(self):
+        core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())
+        rule = core[core.index("- Relaying:"):].split(" - ")[0]
+        self.assertIn("failure, blocker or question always reaches them", rule)
+        self.assertIn("`No change.`", rule)
+        self.assertIn("reporting contract in `synapse:emission-contract`", core)
 
     def test_extract_session_skill_dispatches_the_extractor(self):
         skill = (ROOT / "skills" / "extract-session" / "SKILL.md").read_text(encoding="utf-8")

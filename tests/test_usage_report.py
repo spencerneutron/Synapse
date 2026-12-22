@@ -366,7 +366,8 @@ class WaitingTests(Case):
         entries += turn(WAIT) + [hook_record("lint"), feedback("lint"), asst(text="Report: done.")]
         # 10 final messages (the sent-back one is out); lines 1, 2, 4, 7, 8, 9 wait
         self.assertEqual(self.finals(entries),
-                         {"count": 10, "waiting_lines": 6, "waiting_pct": 60.0, "longest_run": 3})
+                         {"count": 10, "waiting_lines": 6, "waiting_pct": 60.0, "longest_run": 3,
+                          "no_change": 0})
 
     def test_message_sent_back_by_two_hooks(self):
         entries = [user("a", origin="human"), asst(text="All done."),
@@ -525,6 +526,14 @@ class ReviewRegressionTests(Case):
         report, wait = asst("m1", text="Here is the report."), asst("m1", text=WAIT)
         self.session([user("go"), report, wait])
         self.assertEqual(self.total()["final_messages"]["waiting_lines"], 0)
+
+    def test_no_change_endings_are_counted_apart(self):
+        entries = [user("go", origin="human")]
+        for text in (WAIT, "No change.", WAIT, "**No change**", "No change to the parser."):
+            entries += [asst(text=text), user("next", origin="peer")]
+        self.session(entries)
+        got = self.total()["final_messages"]
+        self.assertEqual((got["count"], got["waiting_lines"], got["longest_run"], got["no_change"]), (5, 2, 2, 2))
 
     def test_wait_wording(self):
         for text in (WAIT, "Still waiting for the merge.", "The verifier is still running.",

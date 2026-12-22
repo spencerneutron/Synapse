@@ -26,10 +26,13 @@ where a reminder line was not enough.
    to end the turn with one line naming what it waits for, then verify the
    report when it resumes. A person's prompt, a dispatch (Agent, Task) or a
    SessionStart re-arms it; a hand-in (prompts.is_machine) and a SendMessage to an
-   agent do not. The ask is skipped when the final message
-   (last_assistant_message) does not open by calling the work finished (Done,
-   Fixed, Finished, Shipped, Complete, Merged, Pushed) and one sentence of its
-   prose names both a wait and an agent, a role, or its report or findings.
+   agent do not. Once a message has named the wait since the last re-arm (marker
+   gate.named), the user knows what runs: only a message that opens by calling the
+   work finished is asked then, so a relayed result or question and the "No change."
+   ending of a routine hand-in draw no second message. Before that, the ask is
+   skipped when the final message (last_assistant_message) does not open by calling
+   the work finished (Done, Fixed, Finished, Shipped, Complete, Merged, Pushed) and
+   one sentence of its prose names both a wait and an agent, a role, or its report or findings.
    Backtick code spans, fences and `>` lines are not read as prose (a role
    named in a code span still counts as the agent); negated waits do not
    count. A wording heuristic. [gate] wait_for_agents switches it.
@@ -131,8 +134,9 @@ DENY = ("Synapse gate: {n} hands-on calls in this step at about {ctx} context (e
         "synapse:researcher for searches, then read the report. This gate lifts after a dispatch "
         "or on the user's next prompt.")
 WAIT = ("Synapse: a dispatched agent is still running. End this turn with one line naming what you are "
-        "waiting for; the agent's report or the user's next message resumes you. Verify the report before "
-        "calling the work done, and if the agent asked a question, answer it or relay it.")
+        "waiting for; if your message relayed an agent's failure, blocker or question, keep that in. The "
+        "agent's report or the user's next message resumes you. Name the wait once: a later routine "
+        "hand-in gets the whole message `No change.` Verify the report before calling the work done.")
 CHECKPOINT = ("Synapse: the context is about {ctx} tokens. Run /synapse:checkpoint now (rewrite "
               "## Resume in EXECUTION.md, append to NOTES.md, `synapse checkpoint --stamp`), then "
               "finish your message.")
@@ -384,13 +388,19 @@ def says_waiting(data: dict) -> bool:
 
 
 def wait_ask(paths, sid: str, data: dict, s: dict) -> str:
-    """Block once (the marker is cleared with the count) while a sub-agent runs,
-    unless says_waiting: the message does not open by calling the work finished and one sentence
-    of its prose names both a wait and an agent, a role, or its report or findings (no marker is
-    claimed then). A wording heuristic."""
+    """Block once (the marker is cleared with the count) while a sub-agent runs, unless an
+    earlier message named the wait (gate.named, cleared the same way) and this one does not open
+    by calling the work finished, or says_waiting: the message does not open by calling the work
+    finished and one sentence of its prose names both a wait and an agent, a role, or its report or
+    findings (gate.named is claimed then, not gate.wait). A wording heuristic."""
     if not s["gate_wait_for_agents"] or not running_agent(data):
         return ""
+    named = _marker(paths, sid, "gate.named")
     if says_waiting(data):
+        _claim(named)
+        return ""
+    msg = data.get("last_assistant_message")
+    if named.exists() and isinstance(msg, str) and not _DONE_LEAD.match(msg):
         return ""
     if not _claim(_marker(paths, sid, "gate.wait")):
         return ""

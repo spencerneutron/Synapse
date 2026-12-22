@@ -39,6 +39,9 @@ How it counts:
               300 characters, unless it waits for the user. A wording match: read
               the trend, not the single count. A message a Stop hook sent back is
               not final
+  no change   a final message that is only "No change.", the ending Synapse's rules
+              give a routine hand-in. Counted apart from the waiting lines; it
+              neither extends nor breaks a run of them. Each one is still a turn
   long-lived  a sub-agent with 3 or more inbound messages (its brief not counted)
               or 3 or more hand-backs; --long-lived changes the number. An agent
               that never calls the hand-back tool counts each end of turn as one
@@ -151,6 +154,7 @@ NUDGE_EVENTS = {"UserPromptSubmit", "PostToolUse", "PostToolUseFailure"}
 WAITING = re.compile(r"\b(?:a?waiting|(?:waits?|await(?:s)?)\s+(?:for|on|until)|standing\s+by|on\s+hold|holding\s+(?:for|until)"
                      r"|still\s+(?:running|working|going|in\s+progress|in\s+flight|out))\b", re.I)
 FOR_USER = re.compile(r"\b(?:a?waiting|waits?)\s+(?:(?:for|on)\s+)?(?:your?|the\s+user(?:['\u2019]s)?)\b", re.I)
+NO_CHANGE = re.compile(r"[\s*_`]*no\s+change[.!]?[\s*_`]*", re.I)
 WAITING_HEAD = 300  # a longer line that waits only at its end is a report
 
 
@@ -429,7 +433,7 @@ class Bucket:
         self.after_block = Tally()
         self.compactions, self.denials, self.helper_denials = Counter(), Counter(), Counter()
         self.blocks, self.nudges = Counter(), Counter()
-        self.finals = self.waiting = self.longest_wait = 0
+        self.finals = self.waiting = self.longest_wait = self.no_change = 0
         self.agents, self.sessions = [], set()
         self.calls = self.calls_without_agent = 0
 
@@ -590,14 +594,16 @@ class Report:
                 if not open_turn:
                     blocked = False
                     if q.own and q.stop == "end_turn" and q.text.strip():
-                        finals.append((when, is_waiting(q.text)))
+                        finals.append((when, is_waiting(q.text), bool(NO_CHANGE.fullmatch(q.text))))
                         ended_final = True
         runs = Counter()
-        for when, waiting in finals:
+        for when, waiting, no_change in finals:
             for b in self.into(when):
                 b.finals += 1
                 b.waiting += waiting
-                runs[id(b)] = runs[id(b)] + 1 if waiting else 0
+                b.no_change += no_change
+                if not no_change:
+                    runs[id(b)] = runs[id(b)] + 1 if waiting else 0
                 b.longest_wait = max(b.longest_wait, runs[id(b)])
 
     def agent_file(self, path, project, session):
@@ -825,7 +831,8 @@ def bucket_data(b, names, o):
         "helper_denials": {t: b.helper_denials[t] for t, _ in TIERS},
         "nudges": {n: b.nudges[n] for n, _ in NUDGES if b.nudges[n]},
         "final_messages": {"count": b.finals, "waiting_lines": b.waiting,
-                           "waiting_pct": share(b.waiting, b.finals), "longest_run": b.longest_wait},
+                           "waiting_pct": share(b.waiting, b.finals), "longest_run": b.longest_wait,
+                           "no_change": b.no_change},
         "long_lived": {"agents": len(rows), "share_of_agent_weighted_pct":
                        share(sum(a.tally.weighted for a in long_lived), sum(a.tally.weighted for a in b.agents)),
                        "rows": rows},
@@ -947,7 +954,7 @@ def render_bucket(title, b, top):
         f"\n    {n}: {c}" for n, c in b["nudges"].items()))
     f = b["final_messages"]
     out.append(f"  waiting lines: {f['waiting_lines']} of {f['count']} final messages ({f['waiting_pct']}%), "
-               f"longest run {f['longest_run']}")
+               f"longest run {f['longest_run']}; no-change endings: {f['no_change']}")
 
     lived = b["long_lived"]
     if lived["rows"]:
