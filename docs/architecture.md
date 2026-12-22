@@ -89,13 +89,13 @@ it harvests finished agents' results from disk before anything is relaunched.
 | Skills | `/synapse:workflow-recovery` | Salvage results from an interrupted multi-agent run |
 | Skills | `/synapse:language-sweep` | Prose cleanup in strict ASD-STE100 or lite marketing-copy mode |
 | Skills | `/synapse:setup`, `/synapse:doctor` | Provision the Synapse home; health and conflict report that changes nothing but the launcher's `launcher-cache` |
-| Agents | `synapse:implementer`, `verifier`, `researcher`, `reviewer`, `scout`, `extractor` | Wave roles with their own models and tool limits (the extractor is dispatched by `/synapse:extract-session`, not by waves); each body carries the rules its job needs, because sub-agents do not receive the `SessionStart` rules |
+| Agents | `synapse:implementer`, `verifier`, `researcher`, `reviewer`, `scout`, `keeper`, `extractor` | Wave roles with their own models and tool limits (the keeper lives on between messages, see [Long-lived roles](#long-lived-roles); the extractor is dispatched by `/synapse:extract-session`, not by waves); each body carries the rules its job needs, because sub-agents do not receive the `SessionStart` rules |
 | Hooks | `emission_check.py` (Stop) | Blocks a non-compliant final message once; the reason names the violations and carries the contract's directive (from `emission_patterns.json`); allows the stop on `stop_hook_active` or any internal error, which it logs to stderr |
-| Hooks | `synapse gate --hook` (PreToolUse on Edit, Write, MultiEdit, NotebookEdit, Bash, PowerShell, and on Agent, Task; Stop) | Denies a hands-on call once per crossing at 5, 10 and 20 calls in a step when the context is at least `[gate] min_context` (0.5) of the window, naming the role to brief; the retry goes through and a dispatch, a person's prompt or a SessionStart (a compaction too) re-arms it; a hand-in (`prompts.is_machine`) does not, so between those a session that runs on hand-ins alone is denied at most three times. On Agent and Task, for a call made inside a `synapse:*` role agent, denies a dispatch outside the role's helpers (reviewer: scout, verifier; implementer: scout), a `model` on the call, and more than `[agents] max_helpers` helpers; a config that `paths.settings()` rejects denies helper dispatch; calls with no `agent_type` and non-Synapse calls pass untouched. On Stop, blocks once at 60% and once at 90% of the window to ask for `/synapse:checkpoint` when `## Resume` is stale, and once while a dispatched sub-agent is still running (re-armed the same way), unless the final message names the wait and the agent, or an earlier one did and this one does not start with a claim of finished work. A project's `.synapse.toml` may override `[gate]` and `[nudge]` |
+| Hooks | `synapse gate --hook` (PreToolUse on Edit, Write, MultiEdit, NotebookEdit, Bash, PowerShell, and on Agent, Task; Stop) | Denies a hands-on call once per crossing at 5, 10 and 20 calls in a step when the context is at least `[gate] min_context` (0.5) of the window, naming the role to brief; the retry goes through and a dispatch, a person's prompt or a SessionStart (a compaction too) re-arms it; a hand-in (`prompts.is_machine`) does not, so between those a session that runs on hand-ins alone is denied at most three times. On Agent and Task, for a call made inside a `synapse:*` role agent, denies a dispatch outside the role's helpers (reviewer: scout, verifier; implementer: scout), a `model` on the call, and more than `[agents] max_helpers` helpers; a config that `paths.settings()` rejects denies helper dispatch; calls with no `agent_type` and non-Synapse calls pass untouched. On Stop, blocks once at 60% and once at 90% of the window to ask for `/synapse:checkpoint` when `## Resume` is stale, and once while a dispatched sub-agent is still running (re-armed the same way), unless the final message names the wait and the agent, or an earlier one did and this one does not start with a claim of finished work; while only a `synapse:keeper` runs, only such a claim, or one that something is merged, is held. A project's `.synapse.toml` may override `[gate]` and `[nudge]` |
 | Hooks | `synapse archive --auto --hook` (SessionEnd) | Failsafe for a session that ends without `/synapse:end-session`: copies the session's planning folder (`.claude-work/current/` or its effort's folder) into the store as it stands at exit, `/clear` and a `/resume` switch: no model call, about 60 ms inside Claude Code's shared 1.5 s SessionEnd budget; skips when nothing changed; `[extract] on_exit = true` then starts a detached headless extraction (off by default) |
 | Hooks | `synapse recall-hint` (UserPromptSubmit), `synapse pending --hook` and `synapse shared hook` (SessionStart) | Automatic recall hints, the extraction reminder, the count of notes automatic extraction wrote (`synapse extract review`), and the team sync (started in the background); all fail silently |
 | Hooks | `synapse compact-guide --hook` (PreCompact) | Tells the compaction summary what to keep and drop; defers to the user's `/compact` text; never blocks; fails silently |
-| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
+| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper`, at `[agents] keeper_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced. One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
 | CLI | `bin/synapse` → `lib/synapse/` | On the Bash PATH from any folder: `where`, `setup` (incl. `--autocompact`), `doctor`, `archive` (incl. `--auto --hook`), `recall`, `recall-check`, `recall-hint`, `pending`, `facts`, `compact-guide`, `nudge`, `gate`, `checkpoint`, `extract` (incl. `upgrade`, `supersede`, `check-candidates`, `review`), `vault`, `share` (`scrub`, `lint`, `add`), `shared` (`init`, `join`, `sync`, `status`, `retract`, `push`), `backfill`, `migrate`; `lib/py.sh` finds Python 3.11+ |
 | Resolver | `lib/synapse/paths.py` | The only code that decides locations: home, store, project, archive, DB, vault, the efforts folder and each session's effort binding |
 | Efforts | `lib/synapse/effort.py`, `effort_migrate.py` | `synapse effort`: one folder per effort under `.claude-work/efforts/<slug>/` with a CLI-written `effort.json` (status); a per-session binding file in `state/` so the hooks and `synapse archive` and `checkpoint` use the session's effort; `migrate` splits a large `current/PLAN.md`. The SessionStart nudge prints the index of open efforts, derived from the `effort.json` files |
@@ -113,6 +113,87 @@ another with a `.synapse.toml` at its root (`store = "<name>"`), and
 DB, and vault together, so splitting a project splits all three. Teams
 (`[shared.<team>]` in `config.toml`) are searched alongside the stores they
 list, or every store by default.
+
+---
+
+## Long-lived roles
+
+`synapse:keeper` owns one repetitive stream (a tracker, a running log, a merge
+queue) for as long as the session needs it. Every other role reports once and
+is done. The facts below were seen live on Claude Code 2.1.314;
+`tools/live-check-keeper.sh` repeats the check.
+
+**Going on.** A finished sub-agent is not gone. `SendMessage` to its id starts
+it again with its whole conversation, model, tools and hooks (`agent_type` and
+`agent_id` stay the same). It reads the text as a message from its coordinator.
+
+**What a message costs.** Each time the keeper ends a turn, Claude Code hands its
+last message to the lead, which starts a turn there that re-reads the lead's
+whole context. No setting or wording avoids that (an empty message is refused),
+so the number of messages decides the cost:
+
+- *Batch.* One message with a wave's updates costs one hand-back. So do several
+  messages sent while the keeper works: it reads them at its next tool call.
+- *Send early.* A hand-back that arrives while the lead still works joins that
+  turn and starts none.
+- *Ask for nothing.* The keeper answers `No change.` when all went as asked.
+- A file of updates that the keeper reads when woken saves no hand-back and costs
+  the lead a call per update; use a path for long content only. A keeper that
+  never ends its turn and polls such a file would show as running all the time.
+
+**State file.** `keeper-<stream>.md` in the lead's planning folder (its effort's
+folder, or `.claude-work/current/`); the lead names the path in the brief. It
+holds the brief with its permissions, the last update applied, open items and
+unanswered questions, and what a newcomer would get wrong. It is written after every
+message and after each step that cannot be undone, work first: after a crash
+the record is ahead of the file, never behind, and since updates are keyed by
+item, sending the last batch again changes nothing. A merge is the exception: it
+is noted before it starts, so that a fresh keeper knows an open one as its
+predecessor's. The archive does not copy the file; it stays in the planning
+folder, so replace or drop a keeper before you close its effort.
+
+**Context cap.** An agent cannot see how large its context is. A Synapse hook
+can: `nudge.py` runs after the keeper's shell and edit calls, reads the newest
+usage in the keeper's own transcript, and at `[agents] keeper_context` (60,000
+tokens) adds one line that asks for the state file and a replacement. If the
+hook does not run, the body's own limit of 25 messages stands in. Why 60,000:
+
+- A sub-agent's cached context expires after 5 minutes. After a longer pause the
+  next message writes all of it again at 1.25 times the input price, so each
+  message costs in proportion to the keeper's size.
+- A fresh keeper starts at about 8,000 tokens, reads its state file and goes on
+  with the next batch in the same dispatch. A replacement is cheap; a large
+  context is not.
+- In the live checks a message added about 1,000 to 3,000 tokens, so 60,000
+  leaves room for some 20 to 40 messages, or for a long record. A much lower cap
+  would replace a keeper with a long record every few messages.
+
+**Replacement.** At the cap the keeper finishes the message in hand and ends its
+report with `Replace me: …`, which names the state file. Nothing has to happen
+at once: when the next batch is due, the lead sends it to a fresh keeper with
+"Resume from" that path. The record wins where the file disagrees with it. The
+old keeper applies nothing more, so the record keeps one writer.
+
+**Permissions.** They come from the lead's brief and messages. A fresh keeper
+reads them from the `## Brief` section of the state file, which holds the lead's
+words; no other text grants one. Whoever can edit that file can change them, so
+it belongs in the planning folder, and a lead that doubts it can say the
+permissions again in the dispatch.
+
+**Merge queues.** A merge happens in the checkout, so one other writer there is
+enough to lose work: `git merge --abort` drops changes that someone staged after
+the merge began. The keeper looks before the merge and again before it commits
+or aborts, and stops when it sees a change that is not its own. That leaves the
+moment between the look and the command, so give it a checkout that nobody edits
+meanwhile.
+
+**The wait gate.** An idle keeper is not in `background_tasks`, so it holds
+nothing back. While only a keeper works, an ordinary answer passes, because the
+keeper reports a failure on its own (`SIDE_ROLES` in `gate.py`); a message that
+calls the work finished, or says that something is merged or landed, is still
+held once per user prompt or dispatch, also when an earlier one named the wait.
+That is a wording heuristic, like the rest of the gate. `SendMessage` does not count as a
+dispatch.
 
 ---
 
@@ -221,7 +302,7 @@ flowchart TD
         HO["Hands-on calls<br/>(a handful, main session)"]:::model
         GT{"PreToolUse gate · synapse gate --hook<br/>6th hands-on edit above the<br/>context threshold?"}:::hook
         PT["PostToolUse nudge · synapse nudge --hook<br/>context marks 60% / 90% of the compaction point"]:::hook
-        WV["Wave of role agents<br/>synapse:implementer · verifier · researcher ·<br/>reviewer · scout — one writer per file set"]:::agent
+        WV["Wave of role agents<br/>synapse:implementer · verifier · researcher ·<br/>reviewer · scout — one writer per file set<br/>synapse:keeper — one stream, kept by message"]:::agent
         VL{"Claim verified?<br/>run its validation once; read the diff<br/>only when report and run disagree"}:::model
         FB["Re-evaluate, simplify,<br/>log the blocker in PLAN.md"]:::model
         UP["Log the result in EXECUTION.md;<br/>durable decisions to PLAN.md"]:::model
@@ -323,7 +404,7 @@ templates/        PLAN.md, EXECUTION.md, NOTES.md
 tools/            build_context.py (rebuilds hooks/context from instructions/),
                   run-evals.sh (guarded eval runner), run-bench.sh (with vs without Synapse),
                   eval-report.py, build_eval_home.py, live-check-share.sh, live-check-extract.sh,
-                  live-check-compact.sh, live-check-nesting.sh, context-cost.py (cost share per transcript),
+                  live-check-compact.sh, live-check-nesting.sh, live-check-keeper.sh, context-cost.py (cost share per transcript),
                   emission-stats.py (Stop-hook verdicts), usage-report.py (cost and behavior of
                   multi-agent work per week, all sessions)
 tests/            unit tests (python -m unittest discover -s tests)

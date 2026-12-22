@@ -94,6 +94,7 @@ Prefer Synapse's role agents, which carry the rules for their job:
 | `synapse:researcher` | Answer a question from code, docs, or the web, with sources | Sonnet | No |
 | `synapse:reviewer` | Adversarial review of a change or plan | Inherits yours; hands sweeps to scout, test runs to verifier | No |
 | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
+| `synapse:keeper` | A tracker, log or merge queue kept current for hours; batch its updates | Sonnet | Yes |
 
 - The main session conducts: dialogue, decisions, the planning files,
   briefs, and reading reports. A step that needs more than about five tool

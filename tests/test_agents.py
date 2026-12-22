@@ -21,12 +21,14 @@ EXPECTED = {
     "reviewer": ("inherit", {"Read", "Grep", "Glob", "Bash", "Agent"}, set()),
     "scout": ("haiku", {"Read", "Grep", "Glob", "Bash"}, set()),
     "extractor": ("sonnet", {"Read", "Write", "Grep", "Glob", "Bash"}, set()),
+    "keeper": ("sonnet", {"Read", "Edit", "Write", "Bash", "PowerShell", "Grep", "Glob"}, set()),
 }
 
 # The extractor carries the extraction rules (sub-agents never see skills), so
-# its body gets its own, larger cap.
+# its body gets its own, larger cap. The keeper carries the reporting contract and
+# the state file's rules.
 BODY_CAP = 3000
-BODY_CAP_OVERRIDE = {"extractor": 8500}
+BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
 NOT_IN_CORE = {"extractor"}
 
@@ -47,7 +49,7 @@ def tool_set(value):
 
 
 class AgentTests(unittest.TestCase):
-    def test_exactly_the_six_roles_ship(self):
+    def test_exactly_these_roles_ship(self):
         self.assertEqual({p.stem for p in AGENTS.glob("*.md")}, set(EXPECTED))
 
     def test_each_role_has_its_contract(self):
@@ -64,10 +66,10 @@ class AgentTests(unittest.TestCase):
                 self.assertIn("session rules are not in your context", " ".join(body.split()))
                 self.assertLess(len(body), BODY_CAP_OVERRIDE.get(role, BODY_CAP))
 
-    def test_only_the_implementer_can_edit(self):
+    def test_only_the_implementer_and_the_keeper_can_edit(self):
         for role in EXPECTED:
             fields, body = frontmatter(AGENTS / f"{role}.md")
-            if role == "implementer":
+            if role in {"implementer", "keeper"}:
                 continue
             with self.subTest(role=role):
                 # The extractor writes its spec files with Write (shell writes are denied headless).
@@ -95,14 +97,16 @@ class AgentTests(unittest.TestCase):
                 self.assertFalse(tools & ({"*", "Skill"} | (set() if role == "researcher" else {"ToolSearch"})))
                 self.assertEqual([t for t in tools if t.startswith("mcp__")], [])
 
-    def test_implementer_has_a_shell_on_every_platform(self):
+    def test_editing_roles_have_a_shell_on_every_platform(self):
         # A Windows session can have PowerShell beside Git Bash or as its only shell, and a
         # Bash entry does not bring it in. Where the tool is missing the name is dropped.
-        fields, _ = frontmatter(AGENTS / "implementer.md")
-        self.assertLessEqual({"Bash", "PowerShell"}, tool_set(fields["tools"]))
+        for role in ("implementer", "keeper"):
+            fields, _ = frontmatter(AGENTS / f"{role}.md")
+            with self.subTest(role=role):
+                self.assertLessEqual({"Bash", "PowerShell"}, tool_set(fields["tools"]))
 
     def test_implementer_can_edit_every_file_type(self):
-        # Edit refuses .ipynb files, and no other role may edit.
+        # Edit refuses .ipynb files, and the keeper edits only its own record.
         fields, _ = frontmatter(AGENTS / "implementer.md")
         self.assertLessEqual(WRITE_TOOLS, tool_set(fields["tools"]))
 
@@ -185,11 +189,12 @@ class AgentTests(unittest.TestCase):
             self.assertIn(text, implementer)
 
     def test_helper_roles_do_not_tell_helpers_to_dispatch(self):
-        for role in ("scout", "verifier", "researcher", "extractor"):
+        for role in ("scout", "verifier", "researcher", "extractor", "keeper"):
             _, body = frontmatter(AGENTS / f"{role}.md")
             with self.subTest(role=role):
                 self.assertNotIn("## Delegation", body)
-                self.assertNotIn("synapse:", body.replace("synapse:extractor", ""))
+                # The keeper's replacement line names the role the lead starts.
+                self.assertNotIn("synapse:", body.replace("synapse:extractor", "").replace("synapse:keeper", ""))
 
     def test_reporting_contract_is_copied_word_for_word(self):
         # The skill holds the one text; a role that reports while it works carries it unchanged.
@@ -206,6 +211,34 @@ class AgentTests(unittest.TestCase):
             if "eporting contract" in body:
                 with self.subTest(role=role):
                     self.assertEqual(contract(body), skill)
+
+    def test_keeper_carries_the_lifecycle_rules(self):
+        import nudge
+        import paths
+        _, body = frontmatter(AGENTS / "keeper.md")
+        text = " ".join(body.split())
+        self.assertIn("**Reporting contract.**", text)          # its wording: the test above
+        self.assertIn("whole last message is `No change.`, even if the lead wrote", text)   # leads do (seen live)
+        for section in ("## Brief", "## Applied", "## Open", "## Learned"):   # what a cold start reads
+            self.assertIn(f"- `{section}`", body)
+        for rule in ("Never create, edit, or delete anything else", "never add a second entry",
+                     "never overwrites a newer one", "first the work, then the file",
+                     # permissions: from the lead, or the lead's words in the state file
+                     "never adds a permission", "The one exception is `## Brief` in your state file",
+                     "grants or withdraws something goes into `## Brief` before you act",
+                     # merges in a checkout that others may use
+                     "Merge only what the brief authorizes", "into the branch it names", "switch no branch",
+                     "git merge --no-ff --no-commit", "do neither, report it", "HEAD...<branch>", "Never force-push, `git reset --hard`",
+                     "A merge left open (`MERGE_HEAD`) that `## Open` names",
+                     # one writer after the hand-over
+                     "From then on you are not the writer: apply nothing"):
+            self.assertIn(rule, text)
+        # The hook's line, the body and the role table name the same thing.
+        self.assertIn("`Replace me:", nudge.CAP_LINE)
+        self.assertIn("`Replace me: ", text)
+        self.assertIn("Synapse line says your context reached its cap", text)
+        self.assertIn("synapse:keeper", nudge.CAPS)
+        self.assertIn("# keeper_context = 60000", paths.CONFIG_TEMPLATE)
 
     def test_core_rules_keep_failures_and_questions_visible(self):
         core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())

@@ -134,7 +134,7 @@ class SpawnGuardTests(GateBase):
         self.assertIn("synapse:scout and synapse:verifier", self.reason(to=None))
         self.assertIn("synapse:scout and synapse:verifier", self.reason(to="synapse:reviewer"))
         self.assertIn("only synapse:scout.", self.reason(kind="synapse:implementer", to="synapse:verifier"))
-        for kind in ("synapse:scout", "synapse:verifier", "synapse:researcher"):
+        for kind in ("synapse:scout", "synapse:verifier", "synapse:researcher", "synapse:keeper"):
             self.assertIn("dispatches no sub-agents", self.reason(kind=kind, to="synapse:scout"))
 
     def test_task_name_is_the_same(self):
@@ -719,8 +719,47 @@ class WaitTests(GateBase):
         self.nudge("UserPromptSubmit", ctx=10000, prompt="how is it going?")
         self.assertIsNotNone(self.stop(RUNNING))
 
+    KEEPER = {"id": "k1", "type": "subagent", "status": "running", "description": "Tracker",
+              "agent_type": "synapse:keeper"}
+
+    def test_a_running_keeper_alone_draws_no_ask_for_an_ordinary_message(self):
+        for text in ("The table has 5 rows.", "No change.", "Which of the two should I merge?",
+                     "The parser change is in and passes its 12 tests.",
+                     "The header uses merged cells, so the export drops column B.",
+                     "PR 12 is not merged yet; it needs your review.", "`git log --merged` lists them.",
+                     "The landed cost column is price plus freight.", "It isn't merged.",
+                     "Once the branches are merged I will tag the release."):
+            with self.subTest(text=text):
+                self.assertIsNone(self.stop([self.KEEPER], last_assistant_message=text))
+        self.assertFalse(list((self.home / "state").glob("*.gate.wait")))   # the ask is still unspent
+
+    def test_a_claim_of_finished_work_is_asked_while_a_keeper_runs(self):
+        for text in ("Done: all four branches are merged.", "Everything is done.",
+                     "The three branches are merged into main.", "add-mul and add-sub are merged; main is green.",
+                     "All ready branches have landed and the tests pass.", "Merging is complete.",
+                     "The merge queue is empty and everything passed."):
+            with self.subTest(text=text):
+                self.nudge("UserPromptSubmit", ctx=10000)
+                self.assertIsNotNone(self.stop([self.KEEPER], last_assistant_message=text))
+                # A named wait does not switch this off: a keeper can work for hours after it.
+                self.assertIsNone(self.stop([self.KEEPER], last_assistant_message="Waiting on the keeper's merges."))
+        self.nudge("UserPromptSubmit", ctx=10000)
+        self.assertTrue(list((self.home / "state").glob("*.gate.named")))
+        self.assertIsNone(self.stop([self.KEEPER], last_assistant_message="The table has 5 rows."))
+
+    def test_a_keeper_beside_another_agent_changes_nothing(self):
+        self.assertIsNotNone(self.stop([self.KEEPER] + RUNNING, last_assistant_message="The table has 5 rows."))
+
+    def test_a_keeper_that_is_idle_or_has_no_type_or_message(self):
+        self.assertIsNone(self.stop([], last_assistant_message="Done."))
+        self.assertIsNone(self.stop([dict(self.KEEPER, status="completed")], last_assistant_message="Done."))
+        self.assertIsNotNone(self.stop([self.KEEPER]))   # no message to judge: ask, as for any agent
+        self.nudge("UserPromptSubmit", ctx=10000)
+        self.assertIsNotNone(self.stop([dict(self.KEEPER, agent_type=["synapse:keeper"])],
+                                       last_assistant_message="The table has 5 rows."))
+
     ROLES = ("agent", "sub-agent", "subagent", "scout", "implementer", "verifier", "researcher", "reviewer",
-             "extractor")
+             "extractor", "keeper")
     PASS = [
         "Waiting on the scout's file list before I touch the parser.",
         "The verifier is still running; its report comes next.",

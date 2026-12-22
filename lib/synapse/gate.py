@@ -31,7 +31,11 @@ where a reminder line was not enough.
    what runs: only a message that opens with Done, Fixed, Merged and the like, or
    whose first sentence says everything is finished, is asked then, so a relayed
    result, an answer, a question and the "No change." ending of a routine hand-in
-   draw no second message.
+   draw no second message. While only side roles (SIDE_ROLES: synapse:keeper) run, the
+   same holds before the wait is named: a keeper reports a failure on its own, so an
+   ordinary answer is no early stop. A message that says something is merged or landed
+   may be about the keeper's own queue and is asked then, named wait or not
+   (claims_merged, another wording heuristic).
    Known limits: one ask between re-arms, so a later claim passes; other finished
    wording ("Implemented and tested.") passes once the wait is named; a message that
    only looks like a wait counts as naming it. Before that, the ask is
@@ -96,6 +100,12 @@ DISPATCH = {"Agent", "Task"}
 # Who may dispatch whom: a role sub-agent's helpers (one level of nesting).
 HELPERS = {"synapse:reviewer": ("synapse:scout", "synapse:verifier"),
            "synapse:implementer": ("synapse:scout",)}
+# Roles beside the session's own work: while only these run, an ordinary message need not name the
+# wait, but one about merges, which can be a keeper's unfinished work, must (see 3).
+SIDE_ROLES = ("synapse:keeper",)
+_MERGED = re.compile(r"(?:\b(?:is|are|was|were|has|have|got)|['\u2019](?:s|re|ve))\s+"
+                     r"(?:(?!(?:not|never|being|to)\b)\w+\s+){0,2}(?:merged|landed)\b"
+                     r"|\b(?:merging|merge\s+queue)\s+is\s+(?!not\b)", re.I)
 # Wording heuristic, English only: the wait-for-agents ask is skipped when the message does not
 # open by calling the work finished and one sentence of its prose names both a wait and an agent,
 # a role, or its report or findings. Backtick code spans, fences and `>` lines are not read as prose.
@@ -123,7 +133,7 @@ _HEADING = re.compile(r"(?:\s*#{1,6}[ \t][^\n]*\n)+")
 _SENTENCE = re.compile(r"[.!?][\"')\]*_\u201d\u2019]*\s+|\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)]|\|)[ \t])")
 # Who is awaited: a sub-agent, a role, or what it hands back ("review" not in its pull-request senses).
 _AGENT = re.compile(
-    r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?|extractors?"
+    r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?|extractors?|keepers?"
     r"|reports?|findings"
     r"|(?<!\byour\s)(?<!\bfor\s)(?<!\bawaiting\s)(?<!\bpending\s)(?<!\bcode\s)(?<!\bto\s)(?<!\bon\s)(?<!\ba\s)"
     r"(?<!\bPR\s)(?<!\bmy\s)review(?!\s+comments?))\b", re.I)
@@ -142,7 +152,7 @@ _HOLD = re.compile(
     re.I)
 # "I've started the reviewer. I'm waiting on its report.": the agent is named one sentence earlier.
 _ROLE = re.compile(r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?"
-                   r"|extractors?)\b(?!['\u2019])", re.I)
+                   r"|extractors?|keepers?)\b(?!['\u2019])", re.I)
 _HOLD_ITS = re.compile(r"\b(?:waiting\s+(?:on|for)|awaiting)\s+(?:them\b|(?:its|their)\s+(?:[\w-]+\s+){0,2}"
                        r"(?:reports?|findings|results?|updates?|messages?|repl(?:y|ies))\b)", re.I)
 # git commit / git push / gh pr, after any leading `cd DIR &&` or `git add ... &&`
@@ -343,17 +353,17 @@ def pre_tool(paths, sid: str, data: dict) -> str:
     return _deny(DENY.format(n=count, ctx=_k(ctx), cost=_k(ctx * 0.1)))
 
 
-def running_agent(data: dict) -> bool:
-    """True when the Stop input's background_tasks lists a sub-agent still running.
+def running_agents(data: dict) -> list:
+    """The agent_type of every sub-agent the Stop input's background_tasks lists as running.
     The field (Claude Code docs, 2026-11) lists in-flight tasks: type "subagent"
     with agent_type, status such as "running". It says nothing about which turn
-    started a task, so any running sub-agent counts."""
+    started a task, so any running sub-agent counts. A long-lived agent that is idle between
+    messages is not in the list (seen live, 2.1.314)."""
     tasks = data.get("background_tasks")
     if not isinstance(tasks, list):
-        return False
-    return any(isinstance(t, dict) and t.get("type") == "subagent"
-               and str(t.get("status", "running")).lower() in ("running", "pending", "in_progress")
-               for t in tasks)
+        return []
+    return [t.get("agent_type") for t in tasks if isinstance(t, dict) and t.get("type") == "subagent"
+            and str(t.get("status", "running")).lower() in ("running", "pending", "in_progress")]
 
 
 def capture_artifacts(paths, data: dict, s: dict, sid=None):
@@ -387,7 +397,7 @@ def stop(paths, sid: str, data: dict) -> str:
     s = paths.settings()
     scanned = capture_artifacts(paths, data, s, sid) if s["extract_artifacts"] else None
     try:   # also when this message was drawn by a block, or the checkpoint ask holds it
-        if s["gate_wait_for_agents"] and running_agent(data) and says_waiting(data):
+        if s["gate_wait_for_agents"] and running_agents(data) and says_waiting(data):
             _claim(_marker(paths, sid, "gate.named"))
     except OSError:
         pass
@@ -435,19 +445,32 @@ def claims_finished(msg: str) -> bool:
     return bool(m) and not _HEDGED.search(first[:m.start()])
 
 
+def claims_merged(msg: str) -> bool:
+    """True when a sentence of the message's prose says that something is merged or has landed, and
+    not under a condition ("once it is merged"). A wording heuristic, English only."""
+    text = _INLINE.sub(" x ", _QUOTE.sub(" ", _FENCE.sub(" ", msg)))
+    return any((m := _MERGED.search(s)) and not _HEDGED.search(s[:m.start()])
+               for s in _SENTENCE.split(text) if s)
+
+
 def wait_ask(paths, sid: str, data: dict, s: dict) -> str:
     """Block once (the marker is cleared with the count) while a sub-agent runs, unless an
-    earlier message named the wait (gate.named, claimed in stop) and this one
-    is not claims_finished, or says_waiting: the message does not open by calling the work
+    earlier message named the wait (gate.named, claimed in stop), or, while only SIDE_ROLES run, this
+    one is not claims_merged, and this one is not claims_finished, or says_waiting: the message does not open by calling the work
     finished and one sentence of its prose names both a wait and an agent, a role, or its report or
     findings. A wording heuristic."""
-    if not s["gate_wait_for_agents"] or not running_agent(data):
+    running = running_agents(data)
+    if not s["gate_wait_for_agents"] or not running:
         return ""
     if says_waiting(data):
         return ""
     msg = data.get("last_assistant_message")
-    if isinstance(msg, str) and not claims_finished(msg) and _marker(paths, sid, "gate.named").exists():
-        return ""
+    if isinstance(msg, str) and not claims_finished(msg):
+        if all(k in SIDE_ROLES for k in running):
+            if not claims_merged(msg):
+                return ""
+        elif _marker(paths, sid, "gate.named").exists():
+            return ""
     if not _claim(_marker(paths, sid, "gate.wait")):
         return ""
     return json.dumps({"decision": "block", "reason": WAIT})
