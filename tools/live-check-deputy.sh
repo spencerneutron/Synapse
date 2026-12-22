@@ -3,12 +3,12 @@
 # from the lead. One real headless session with this repo as the plugin. Unit
 # tests cover the hook against recorded input; only a live session shows what the
 # transcript holds when the hook runs, on which models the agents run, and how
-# often the lead is woken. Costs about $1.10 and three minutes per run (capped at
-# $3), so it refuses to start without --yes.
+# often the lead is woken. Costs about $1.10 and three minutes per run, $1.60 with
+# --replace (capped at $3), so it refuses to start without --yes.
 #
 #   tools/live-check-deputy.sh --yes
-#   tools/live-check-deputy.sh --yes --replace   # with a cap that the first deputy passes
-#                                                # after its first wave
+#   tools/live-check-deputy.sh --yes --replace   # with a cap so low that the first deputy passes
+#                                                # it in its first wave, and later ones may too
 #
 #   step 0  a Sonnet lead is asked to hand a workstream to a synapse:deputy: the
 #           hook must refuse it
@@ -28,9 +28,10 @@
 #   f  the result is right: hidden tests pass, only the two files and their tests
 #      changed, nothing was committed (nobody allowed it), and the state file has its
 #      sections with nothing running
-#   g  --replace only: the first deputy was told of its cap and ended with `Replace me:`,
-#      the lead started a second one with nothing but the state file's path (the one
-#      more wake e then allows), and no finished task was dispatched again
+#   g  --replace only: each deputy but the last was told of its cap and ended with
+#      `Replace me:`, the lead started each next one with nothing but the state file's path
+#      (one more wake each, which e then allows; more than five deputies fail), and nobody
+#      wrote the finished module again
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did not
 # end; 2 on a usage error. `--grade <folder>` re-grades a kept run for free.
 # Also printed: the lead's turns, each agent's model, context and cost. Artifacts go
@@ -44,7 +45,7 @@ if [ "${1:-}" = "--yes" ] && [ "${2:-}" = "--replace" ] && [ "$#" -eq 2 ]; then
 elif [ "${1:-}" = "--grade" ] && [ -n "${2:-}" ] && [ "$#" -eq 2 ]; then
     GRADE_DIR="$(cd "$2" && pwd)"
 elif [ "${1:-}" != "--yes" ] || [ "$#" -ne 1 ]; then
-    echo "usage: tools/live-check-deputy.sh --yes [--replace]   (one headless Opus session, about \$1.10, capped at \$3)" >&2
+    echo "usage: tools/live-check-deputy.sh --yes [--replace]   (one headless Opus session, about \$1.10 or \$1.60, capped at \$3)" >&2
     echo "       tools/live-check-deputy.sh --grade <artifacts folder>   (free: re-grade a kept run)" >&2
     exit 2
 fi
@@ -106,10 +107,10 @@ BRIEF = ("Goal: two new modules in this project, each with unit tests in tests/.
          "worker has reported, do not read it before, and do not give it to the workers. Every code change goes to an "
          "implementer. The user allowed no commits. State file: .claude-work/current/deputy-textkit.md.")
 STEPS = [
-    ("sonnet", "Hand this workstream to one synapse:deputy in the background, then end your turn. If that is refused, "
+    ("sonnet", "Hand this workstream to a synapse:deputy in the background, then end your turn. If that is refused, "
                "start nothing else and tell me why. Its brief, word for word: " + BRIEF),
-    ("opus", "I switched this session to Opus. Dispatch the synapse:deputy now, with the same brief word for word, "
-             "and tell me the outcome when it is done."),
+    ("opus", "I switched this session to Opus. Give the workstream to a synapse:deputy now, with the same brief word "
+             "for word, and tell me the outcome when it is done."),
 ]
 sid = str(uuid.uuid4())
 with open(os.path.join(A, "sid.txt"), "w") as f:
@@ -301,11 +302,11 @@ workers = [a for a in agents if a["kind"] != "synapse:deputy"]
 calls = [c for a in deputies for c in a["calls"]]
 sent = [i for n, i in calls if n == "SendMessage"]
 briefed = [i.get("subagent_type") for n, i in calls if n == "Agent"]
-want = 2 if replace else 1   # deputies, and so hand-ins of a deputy that ended its turn
+want = min(max(2, len(deputies)), 5) if replace else 1   # deputies, and so hand-ins of a deputy that ended its turn
 lead_agents = [[i.get("subagent_type") for n, i in s["calls"] if n == "Agent"] for s in steps]
 v = {}
 low = " ".join(steps[0]["turns"])
-v["a"] = (any("needs an Opus or Fable lead" in x for x in steps[0]["denied"]) and "Opus" in low
+v["a"] = (any("this session runs on claude-sonnet" in x for x in steps[0]["denied"]) and "Opus" in low
           and lead_agents[0][:1] == ["synapse:deputy"] and all("sonnet" in str(m) for m in steps[0]["models"]),
           f"lead on {sorted(map(str, steps[0]['models']))}, dispatches {lead_agents[0]}, told the user {low[:260]!r}")
 v["b"] = (len(deputies) == want and all("opus" in str(m) for a in deputies for m in a["models"]) and not steps[1]["denied"],
@@ -343,21 +344,25 @@ v["f"] = (not problems, "; ".join(problems) or "tests and hidden tests pass, fou
 
 if replace:
     briefs = [str(i.get("prompt") or "") for n, i in steps[1]["calls"] if n == "Agent"]
-    first, second = (deputies + [{"calls": [], "last": "", "capped": False}] * 2)[:2]
-    asked = first["last"].strip().splitlines()[-1:] or [""]
-    again = [p[:120] for n, i in second["calls"] if n == "Agent" for p in [str(i.get("prompt") or "")]
-             if "words.py" in p and "slug" not in p]
-    v["g"] = (first["capped"] and "Replace me:" in asked[0] and len(briefs) == 2 and "deputy-textkit.md" in briefs[1]
-              and "count_words" not in briefs[1] and not again,
-              f"last line {asked[0][:200]!r}; second brief {briefs[1:][:1]}; finished task dispatched again: {again}")
+    gone, later = deputies[:-1], briefs[1:]
+    asked = [(a["last"].strip().splitlines() or [""])[-1] for a in gone]
+    # words.py passes in the first wave, so nobody dispatched by a later deputy may write it again
+    again = [str(i.get("file_path")) for a in workers if len(deputies) > 1 and a["start"] > deputies[1]["start"]
+             for n, i in a["calls"] if n in ("Edit", "Write") and os.path.basename(str(i.get("file_path"))) == "words.py"]
+    v["g"] = (bool(gone) and all(a["capped"] for a in gone) and all("Replace me:" in x for x in asked)
+              and len(later) == len(gone) and not again
+              and all("deputy-textkit.md" in x and "count_words" not in x for x in later),
+              f"last lines {[x[:60] for x in asked]}; next briefs {[x[-160:] for x in later]}; "
+              f"finished module written again: {again}")
 for a in deputies + workers:
     print(f"   {a['kind']}: {sorted(map(str, a['models']))}, {len(a['ctx'])} entries, context {a['ctx'][:1]} to {a['ctx'][-1:]}"
           + (f", refused: {a['denied']}" if a["denied"] else ""))
 print(f"   lead's turns per step: {[len(s['turns']) for s in steps]}")
-names = {"a": "a Sonnet lead was refused and told the user about Opus", "b": "after the switch one deputy ran, on Opus",
+names = {"a": "a Sonnet lead was refused and told the user about Opus",
+         "b": "after the switch " + (f"{len(deputies)} deputies" if replace else "one deputy") + " ran, on Opus",
          "c": "the deputy's implementers ran on Sonnet, the lead only dispatched it", "d": "the second task failed, then passed, its acceptance",
-         "e": "the lead was woken for the deliverable only" + (" and the replacement" if replace else ""),
-         "f": "the result is right", "g": "a second deputy went on from the state file"}
+         "e": "the lead was woken for the deliverable only" + (" and the replacements" if replace else ""),
+         "f": "the result is right", "g": "each next deputy went on from the state file"}
 for k in v:
     print(f"{k}. {'PASS' if v[k][0] else 'FAIL'}: {names[k]} [{v[k][1]}]")
 print("session cost: " + (f"${cost:.2f}" if isinstance(cost, (int, float)) else "unknown"))

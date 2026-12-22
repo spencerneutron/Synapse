@@ -63,7 +63,7 @@ long-lived role's context cap (8), in one process.
    agent to write its state file and ask to be replaced; below the cap (after a
    compaction) the line is armed again. The transcript's place beside the session's
    is Claude Code's undocumented layout: when it is not there, no line, and the
-   role body's own count of messages is the fallback.
+   fallback is the keeper's own count of messages, or gate.py's limit of a deputy's dispatches.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
@@ -231,7 +231,8 @@ def helper_line(paths, sid: str, data: dict) -> str:
 CAPS = {"synapse:keeper": "agents_keeper_context", "synapse:deputy": "agents_deputy_context"}
 CAP_STEP = 5000   # tokens; a small cap must not draw a line on every call
 CAP_LINE = ("Synapse: your context is about {ctx} tokens, at or past the {cap} cap for your role. Finish what is "
-            "in hand, start nothing new, write your state file, and end your report with the `Replace me:` line.")
+            "in hand, with any workers that still run, start nothing new, write your state file, and end your report "
+            "with the `Replace me:` line.")
 
 
 def agent_transcript(data: dict):

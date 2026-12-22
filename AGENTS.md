@@ -145,7 +145,8 @@ $1.50; `--grade <folder>` re-grades a kept run for free).
 `tools/live-check-deputy.sh --yes` shows that a Sonnet lead is refused a deputy,
 and that after a switch to Opus a deputy runs two tasks and a fix round on
 Sonnet workers with one wake of the lead (about $1.10 per run, capped at $3;
-`--replace` adds a replacement at a lowered cap; `--grade <folder>` as above).
+`--replace` lowers the cap so that replacements follow, about $1.60; `--grade
+<folder>` as above).
 Run it after a change to `gate.py`'s deputy guard, and on a new Claude Code
 release: the guard waits for the transcript entry of the call it judges.
 

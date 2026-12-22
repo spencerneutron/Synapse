@@ -5,6 +5,7 @@ continuation.py — context-size facts for the nudge hook (stdlib only, no I/O b
 Called from nudge.handle; it never prints and never raises on its own account.
   last_usage(path)         tail-read a transcript for the newest main-session usage entry
   model_of_call(path, id)  the model that made one tool call (for the deputy guard in gate.py)
+  newest_model(path)       the model of the main session's newest answer (for the same guard)
   window_for(...)          the context window for a session and where it came from
                            (Claude Code's auto-compact point when its settings set one)
   context_nudge(...)       PostToolUse: one line at 60% and 90% of the context window
@@ -89,6 +90,29 @@ def model_of_call(transcript_path: str, call_id: str) -> str:
                    for b in msg.get("content") or []):
                 return msg["model"] if isinstance(msg.get("model"), str) else ""
     except OSError:
+        pass
+    return ""
+
+
+def newest_model(transcript_path) -> str:
+    """The model of the newest main-session answer, or "" when the tail of the transcript holds none.
+    Unlike last_usage it reads on past a compaction, and past answers no model wrote (<synthetic>)."""
+    if not isinstance(transcript_path, str):
+        return ""
+    try:
+        for line in _tail_lines(transcript_path):
+            if b'"assistant"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            msg = e.get("message") if isinstance(e, dict) else None
+            if not isinstance(msg, dict) or e.get("type") != "assistant" or e.get("isSidechain") is True:
+                continue
+            if isinstance(msg.get("model"), str) and msg["model"] not in ("", "<synthetic>"):
+                return msg["model"]
+    except (OSError, ValueError):
         pass
     return ""
 

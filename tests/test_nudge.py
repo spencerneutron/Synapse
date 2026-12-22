@@ -261,7 +261,7 @@ class NudgeTests(unittest.TestCase):
         self.setUp()
         line = self.keeper(62400)["additionalContext"]
         self.assertEqual(line, "Synapse: your context is about 62k tokens, at or past the 60k cap for your role. "
-                               "Finish what is in hand, start nothing new, write your state file, and end your "
+                               "Finish what is in hand, with any workers that still run, start nothing new, write your state file, and end your "
                                "report with the `Replace me:` line.")
         self.assertIsNotNone(self.keeper(62400, aid="k2"))   # another keeper has its own markers
         self.assertFalse(self.state().exists())              # the main session's count is untouched

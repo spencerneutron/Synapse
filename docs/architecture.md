@@ -203,8 +203,9 @@ brief goes through its context. `synapse:deputy` takes one workstream out of it:
 it briefs the wave roles, checks their results, runs the fix rounds, and tells the
 lead of milestones, deliverables and blockers only. The judgment sits in the deputy
 (Opus, fixed), the labor in its workers (Sonnet and Haiku, as in their files).
-What follows was seen live on Claude Code 2.1.314 and in the desktop app;
-`tools/live-check-deputy.sh` repeats the main path.
+What follows was seen live on Claude Code 2.1.314, headless, in the interactive
+terminal and in the desktop app; `tools/live-check-deputy.sh` repeats the main path,
+headless.
 
 **Nesting.** Claude Code allows three layers of sub-agents below the main session,
 which is what this needs: deputy, then implementer or reviewer, then scout or
@@ -212,12 +213,21 @@ verifier. The third layer has no Agent tool, and none of Synapse's needs one the
 With `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` the deputy has no workers; it then
 stops and says so instead of doing their work on Opus.
 
-**Waiting.** A sub-agent's own dispatches run in the foreground: several Agent calls
-in one message run in parallel, and the deputy goes on when all have returned. The
-lead is not woken meanwhile. The alternative is worse than noisy: with
-`run_in_background` in a headless or SDK session, the deputy's turn ends (a wake), and
-each worker's result then goes to the lead (a wake each) and never to the deputy. The
-hook refuses it. A worker resumed with `SendMessage` runs in the background too, and
+**Waiting.** Several Agent calls in one message run in parallel. How they return depends
+on where the session runs, so the role body covers both ways, and the lead is woken
+once in each, by the deputy's last message:
+
+- Headless and in the desktop app the calls block, and the deputy goes on when all have
+  returned.
+- In the terminal they return at once by default. The deputy ends its turn; Claude Code
+  wakes it for each worker's result, and hands the lead nothing until the deputy stops
+  with no worker running. That costs the deputy one request per worker instead of one
+  per wave. With `CLAUDE_CODE_FORK_SUBAGENT=0` and `run_in_background: false` the calls
+  block there too.
+
+What does not work is `run_in_background: true` in a headless or SDK session: the
+deputy's turn ends (a wake), and each worker's result then goes to the lead (a wake
+each) and never to the deputy. The hook refuses it everywhere. A worker resumed with `SendMessage` runs in the background too, and
 outside the dispatch count, so a deputy may message only `main`, and each fix round is
 a new worker with the failure in its brief. A message to `main` reaches the lead
 while the deputy works on, so a milestone does not stop the workstream. A workstream
@@ -243,10 +253,13 @@ a frontier model. The hook (`gate.py`, 5) decides at the dispatch:
   reports a blocker and can go on once the lead is back on Opus. It also stops one that
   no Agent call started, such as a skill with `agent: synapse:deputy`. (A workflow script
   can start one without the hook too, but its agents have no Agent tool, so it stops at
-  once.) Here an unknown model passes.
+  once.) When the lead's model cannot be told here, the dispatch passes only if the first
+  look has allowed a deputy in this session.
 - `model` on the dispatch may be only `opus`, so a Fable lead does not get a Fable
-  deputy. `isolation: "remote"` is refused: a deputy is a sub-agent, never a side
-  session.
+  deputy. `isolation` is refused: a deputy is a sub-agent, never a side session, and its
+  state file must outlive it, which one in its own worktree would not.
+- A hook that Claude Code stops at its timeout (10 s) lets the call pass, so the wait for
+  the transcript entry ends after 3 s, with a refusal.
 
 **The workers' models.** A deputy passes no `model`, with one exception: `opus` for an
 implementer whose task failed verification twice, or for a concrete reason known at the
@@ -264,14 +277,19 @@ proportion to the deputy's size, and a replacement costs a new start, its readin
 two turns of the lead. With those numbers the cost per wave is nearly flat from 80,000
 to 150,000 tokens and rises above that. Within the flat part, higher is better, because a
 new deputy lost what the state file does not say; 120,000 keeps it for some 5 to 11
-waves, and stays near the minimum also when waves are small.
+waves, and stays near the minimum also when waves are small. A very low cap only
+costs: at 17,000 in a live check, a fresh deputy reached it while it read its way in.
 
-**Replacement and running workers.** At the cap no worker is running: the deputy sees the
-line only after its foreground calls have returned. It still lists each worker under
-`## Running` in the state file before it dispatches it, for the case that it dies in
-between. Stopping a deputy stops its workers with it, so none is left behind; the
-next deputy looks at the files of each worker listed there and has the rest
-finished, instead of starting the task again.
+**Replacement and running workers.** Where the dispatches block, no worker runs at the
+cap: the deputy sees the line only after they have returned. In the terminal some may;
+it dispatches nobody, waits for them and records their results before it ends with
+`Replace me:`. It lists each worker under `## Running` in the state file before it
+dispatches it, for the case that it dies in between. Stopping a deputy stops its workers
+with it (seen headless), so none is left behind; the next deputy looks at the files of
+each worker listed there and has the rest finished, instead of starting the task again.
+The line calls itself a routine handover, and only a milestone, a question or a blocker
+may stand above it: in one live run a lead that got the open failures with it stopped to
+ask the user instead of starting the next deputy.
 
 **The wait gate.** A running deputy carries the session's own work, so it is not in
 `SIDE_ROLES`: the lead is asked once to name the wait, and may not call the work done.

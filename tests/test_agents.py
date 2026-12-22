@@ -261,23 +261,32 @@ class AgentTests(unittest.TestCase):
                      "The one exception is `## Brief` in your state file",
                      "grants or withdraws something goes into `## Brief` before you act",
                      # what the hook checks
-                     "Dispatch no other type", "Never set `run_in_background`", "never resume one by message",
-                     "never end your turn to wait for a worker", "Never pass `model`, with one exception",
+                     "Dispatch no other type", "Never set `run_in_background` to true",
+                     "Never resume a worker by message", "Never pass `model`, with one exception",
+                     # both ways a dispatch can return
+                     "the calls return together", '"Async agent launched"', "each result wakes you",
+                     "never end with a deliverable or `Replace me:` while one runs", "wait for workers that still run",
                      "failed verification twice", "`Why Opus: <the reason>`",
                      # honest results
                      "A report is a claim", "Never weaken a test", "Name every open failure",
                      # workers over a replacement
                      "Add it before the dispatch", "do not start over", "One writer per set of files",
-                     "nothing under `## Running`", "you are not the owner: change nothing"):
+                     "nothing under `## Running`", "you are not the owner: change nothing",
+                     "routine handover", "and anything you told me since", "start one only if none runs",
+                     "what in the message the state file does not hold"):
             self.assertIn(rule, text)
         self.assertIn("Synapse line says your context reached its cap", text)
         self.assertIn("`Replace me: ", text)
         self.assertIn("`Replace me:`", gate.DEPUTY_FULL)
+        for line in (gate.DEPUTY_FULL, nudge.CAP_LINE):    # as the body: no handover while a worker runs
+            self.assertIn("workers that still run", line)
         self.assertIn(gate.DEPUTY, nudge.CAPS)
         self.assertIn("# deputy_context = 120000", paths.CONFIG_TEMPLATE)
         self.assertIn("# deputy_dispatches = 30", paths.CONFIG_TEMPLATE)
-        # The body's own count stands in for the hook's line, so it must come before the hook's limit.
-        self.assertLess(int(re.search(r"after (\d+) dispatches", text)[1]), 30)
+        self.assertIsNone(re.search(r"\d+ dispatches", text))   # the limit is a setting; the hook names it
+        # What the lead reads when `Replace me:` comes.
+        self.assertIn("a routine step", fields["description"])
+        self.assertIn("a question above the line does", fields["description"])
 
     def test_core_rules_keep_failures_and_questions_visible(self):
         core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())

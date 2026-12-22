@@ -80,7 +80,8 @@ one on who may have a synapse:deputy (5), where a reminder line was not enough.
 
 5. Deputy guard (PreToolUse on Agent, Task, SendMessage). A synapse:deputy runs a workstream on
    Opus for a lead that decides on Opus or Fable. Its dispatch is denied when a sub-agent
-   makes it, when it sets a model other than "opus" or isolation "remote", when the model that
+   makes it, when it sets a model other than "opus" or any isolation (its state file belongs in
+   the lead's planning folder), when the model that
    made the call is below Opus, and when that model cannot be told. The last case is the one
    place where this module fails closed for the main session: a wrong deny costs one
    retry or a wave briefed without a deputy, a wrong allow breaks the rule. The model
@@ -92,15 +93,18 @@ one on who may have a synapse:deputy (5), where a reminder line was not enough.
    answer came from a model below Opus. That covers a lead that was switched down
    meanwhile and a deputy that no Agent call started (a skill with `agent: synapse:deputy`;
    one that a workflow script starts has no Agent tool and stops by its own rule, seen
-   live); an unknown model passes here, since the first check has decided. It is
-   denied with run_in_background, because Claude Code can send such a worker's result to
-   the lead instead of the deputy. `model` is allowed only as "opus" for a
+   live). When that model cannot be told, the dispatch passes only if the first check has
+   allowed a deputy in this session (marker context-<sid>.deputy). It is
+   denied with run_in_background, because a headless Claude Code sends such a worker's result to
+   the lead instead of the deputy, and with isolation "remote". `model` is allowed only as "opus" for a
    synapse:implementer whose brief has a "Why Opus:" line with the reason. A deputy's
    SendMessage may go only to "main": a worker resumed by message runs in the background
    and outside the dispatch count.
    Known limits: a deputy already at work is not stopped by a switch, only its next
-   dispatch is; a skill or command that runs one turn of a lower session on Opus counts as Opus
-   for that turn; without a Python the hooks do not run at all.
+   dispatch is; a skill or command that runs one turn of the session on another model counts as that
+   model for the turn, so on Opus it can start a deputy from a lower session, and on Haiku it stops
+   the dispatches of one at work; without a Python the hooks do not run at all, and a hook that Claude Code stops
+   at its timeout (10 s in hooks.json) lets the call pass, which is why MODEL_WAIT_S is well below it.
 
 [gate] enabled, min_context, checkpoint and wait_for_agents switch gates 1-3; [agents]
 delegate, max_helpers and deputy_dispatches switch 4 and 5. A project's .synapse.toml may override the [gate]
@@ -109,10 +113,12 @@ validates its tables together, so an invalid [agents] value silences the hooks t
 need a setting to act (gates 1-3 among them), like any other value it rejects or a
 config file that does not parse (doctor reports it). State sits next to
 context-<sid>.json: context-<sid>.gate.<n> (cleared with the count) and
-context-<sid>.ckpt.<level>, each claimed with O_EXCL so parallel hooks act once.
+context-<sid>.ckpt.<level>, each claimed with O_EXCL so parallel hooks act once, and
+context-<sid>.deputy (5).
 Stdlib only. Gates 1-3 never raise: on any error they print nothing, which allows the
 call or the stop. The exceptions are gate 4, which denies helper dispatch on an
-invalid config, and gate 5, which denies a deputy on any error.
+invalid config, and gate 5, which denies a deputy when its own check fails (input that is
+no JSON object never reaches it).
 """
 
 import json
@@ -138,7 +144,9 @@ LIMITS = {DEPUTY: "agents_deputy_dispatches"}
 _FRONTIER = re.compile(r"(?<![a-z])(?:opus|fable|mythos)(?![a-z])", re.I)
 _BELOW = re.compile(r"(?<![a-z])(?:sonnet|haiku|instant)(?![a-z])", re.I)
 MODEL_WAIT_S = 3.0   # for the transcript entry of the call; the hook's own timeout is 10 s
-_WHY_OPUS = re.compile(r"^[\s>*_#-]*why opus\b[ \t*_:]*[^\s*_:][^\n]{14,}", re.I | re.M)
+# The line with the reason; a bare <placeholder> is none.
+_WHY_OPUS = re.compile(r"^[ \t>*_+#`\d.)-]*why opus[ \t*_`]*:[ \t*_`:]*(?!<[^>\n]*>[ \t*_`.]*$)[^\s*_`:][^\n]{14,}",
+                       re.I | re.M)
 # Roles beside the session's own work: while only these run, an ordinary message need not name the
 # wait, but one about merges, which can be a keeper's unfinished work, must (see 3).
 SIDE_ROLES = ("synapse:keeper",)
@@ -297,18 +305,22 @@ def _deny(reason: str) -> str:
                                               "permissionDecisionReason": reason}})
 
 
-CONFIG_INVALID = ("Synapse: the Synapse config is invalid, so helper dispatch is off. "
-                  "Do the work yourself.")
-DELEGATE_OFF = ("Synapse: delegation is off in config ([agents] delegate = false). "
-                "Do the work yourself.")
+ALONE = "Do the work yourself."
+DEPUTY_STOPS = "Do not do the workers' work yourself: write your state file and report this as a blocker."
+CONFIG_INVALID = "Synapse: the Synapse config is invalid, so helper dispatch is off. " + ALONE
+DELEGATE_OFF = "Synapse: delegation is off in config ([agents] delegate = false). " + ALONE
 
 
 HELPERS_FULL = "Synapse: helper limit reached ({limit} dispatches). Finish the work yourself."
-DEPUTY_FULL = ("Synapse: dispatch limit reached ({limit} for one deputy). Start no more work: write your "
-               "state file and end your report with the `Replace me:` line.")
+DEPUTY_FULL = ("Synapse: dispatch limit reached ({limit} for one deputy). Start no more work: wait for workers "
+               "that still run, record their results, write your state file and end your report with the "
+               "`Replace me:` line.")
+DEPUTY_NONE = "Synapse: [agents] deputy_dispatches is 0, so no deputy may dispatch. " + DEPUTY_STOPS
 
 
 def _full(kind, limit: int) -> str:
+    if kind == DEPUTY and limit == 0:
+        return DEPUTY_NONE   # a replacement could dispatch nobody either
     return (DEPUTY_FULL if kind == DEPUTY else HELPERS_FULL).format(limit=limit)
 
 
@@ -351,12 +363,18 @@ def spawn_guard(paths, sid, data: dict) -> str:
         return _deny(f"Synapse: {kind} dispatches no sub-agents. Do the work yourself.")
     bad = ""
     if not isinstance(ti.get("subagent_type"), str) or ti["subagent_type"] not in allowed:
-        bad = f"Synapse: {kind} may dispatch only {' and '.join(allowed)}. Do the rest yourself."
+        bad = (f"Synapse: {kind} may dispatch only {' and '.join(allowed)}. "
+               + ("Give the task to one of them." if kind == DEPUTY else "Do the rest yourself."))
     elif kind == DEPUTY:
-        bad = worker_fault(data, ti)
+        try:
+            bad = worker_fault(paths, sid, data, ti)
+        except Exception:
+            bad = LEAD_GONE.format(state=UNTOLD)
     elif ti.get("model"):
         bad = "Synapse: drop the model parameter; a helper runs on its own model."
     reason, f, limit = _closed(paths, sid, aid, kind)
+    if kind == DEPUTY:
+        reason = reason.replace(ALONE, DEPUTY_STOPS)
     if reason or bad:
         return _deny(reason or bad)
     if f is None:
@@ -408,46 +426,60 @@ def caller_model(data: dict) -> str:
 ONLY_MAIN = ("Synapse: only the main session may dispatch a synapse:deputy. Report that the work needs one "
              "instead.")
 DEPUTY_MODEL = "Synapse: a synapse:deputy runs on Opus. Drop the model parameter."
-DEPUTY_REMOTE = ("Synapse: a synapse:deputy is a sub-agent of this session, not a session of its own. Drop "
-                 "isolation \"remote\".")
+DEPUTY_PLACE = ("Synapse: a synapse:deputy works in this session's checkout, where its state file outlives it. "
+                "Drop the isolation parameter; its workers can have worktrees.")
 DEPUTY_OFF = ("Synapse: a synapse:deputy could dispatch nobody: the Synapse config is invalid, or [agents] "
               "delegate is false or deputy_dispatches is 0. Brief the roles directly.")
 BRIEF_DIRECTLY = ("Brief synapse:implementer, synapse:verifier and the other roles directly, and tell the user "
                   "once that a deputy becomes possible when they switch this session to Opus (/model opus).")
 LEAD_BELOW = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session runs on {model}. "
               + BRIEF_DIRECTLY)
+UNTOLD = "has a model that could not be told"
+LEAD_GONE = ("Synapse: a deputy works only for an Opus or Fable lead that started it with an Agent call, and "
+             "the lead session {state}. " + DEPUTY_STOPS)
 LEAD_UNKNOWN = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session's model could not be "
                 "told{model}. Try the same call once more. If it is refused again: " + BRIEF_DIRECTLY)
 
 
-def deputy_guard(paths, data: dict, ti: dict) -> str:
+def deputy_guard(paths, sid, data: dict, ti: dict) -> str:
     """Deny a dispatch of synapse:deputy that the main session does not make on Opus or above (see 5)."""
     if data.get("agent_id"):
         return _deny(ONLY_MAIN)
     model = ti.get("model")
     if model and not (isinstance(model, str) and model.strip().lower() == "opus"):
         return _deny(DEPUTY_MODEL)
-    if ti.get("isolation") == "remote":
-        return _deny(DEPUTY_REMOTE)
+    if ti.get("isolation"):
+        return _deny(DEPUTY_PLACE)
     lead = caller_model(data)
     if tier(lead) != "frontier":
         known = tier(lead) == "below"
         name = lead if known else f" (it reads {lead[:60]!r})" if lead else ""
         return _deny((LEAD_BELOW if known else LEAD_UNKNOWN).format(model=name))
-    return _deny(DEPUTY_OFF) if _closed(paths, None, None, DEPUTY)[0] else ""
+    if _closed(paths, None, None, DEPUTY)[0]:
+        return _deny(DEPUTY_OFF)
+    if sid is not None:
+        try:
+            mark = _marker(paths, sid, "deputy")
+            if not _claim(mark):
+                os.utime(mark)   # old state files are pruned by age
+        except OSError:
+            pass   # read only when the lead's model cannot be told
+    return ""
 
 
-def worker_fault(data: dict, ti: dict) -> str:
+def worker_fault(paths, sid, data: dict, ti: dict) -> str:
     """Why a deputy may not make this dispatch of one of its helpers, or ""."""
     import continuation
-    lead = (continuation.last_usage(data.get("transcript_path")) or {}).get("model")
+    lead = continuation.newest_model(data.get("transcript_path"))
     if tier(lead) == "below":
-        return (f"Synapse: the lead session now runs on {lead}, and a deputy works only for an Opus or Fable "
-                "lead. Do not do the workers' work yourself: write your state file and report this as a "
-                "blocker.")
+        return LEAD_GONE.format(state=f"now runs on {lead}")
+    if not tier(lead) and not (sid is not None and _marker(paths, sid, "deputy").exists()):
+        return LEAD_GONE.format(state=UNTOLD)
     if str(ti.get("run_in_background") or "").strip().lower() not in ("", "false"):
-        return ("Synapse: drop run_in_background; the result could go to the lead instead of you. Agent "
-                "calls in one message run in parallel, and you go on when all have returned.")
+        return ("Synapse: set run_in_background to false or drop it; the result could go to the lead instead "
+                "of you. Agent calls in one message run in parallel without it.")
+    if ti.get("isolation") == "remote":
+        return "Synapse: a deputy's worker runs on this machine. Drop isolation \"remote\"."
     model = ti.get("model")
     if not model:
         return ""
@@ -457,7 +489,8 @@ def worker_fault(data: dict, ti: dict) -> str:
                 "model \"opus\" for a synapse:implementer.")
     if not (isinstance(ti.get("prompt"), str) and _WHY_OPUS.search(ti["prompt"])):
         return ("Synapse: an implementer on Opus needs a line in its brief that starts with \"Why Opus:\" and "
-                "gives the concrete reason, such as the two failed verifications. Add it, or drop model.")
+                "gives the concrete reason on the same line, in 15 characters or more, such as the two failed "
+                "verifications. Add it, or drop model.")
     return ""
 
 
@@ -478,7 +511,7 @@ def pre_tool(paths, sid: str, data: dict) -> str:
         ti = data.get("tool_input")
         if isinstance(ti, dict) and is_deputy(ti.get("subagent_type")):
             try:
-                out = deputy_guard(paths, data, ti)
+                out = deputy_guard(paths, sid, data, ti)
             except (SystemExit, Exception):
                 out = _deny(LEAD_UNKNOWN.format(model=""))
             if out:
@@ -694,8 +727,11 @@ def main(argv: list[str]) -> int:
         if not isinstance(data, dict):
             return 0
         cwd = data.get("cwd")
-        if isinstance(cwd, str) and os.path.isdir(cwd):
-            os.chdir(cwd)   # a project's .synapse.toml applies
+        try:
+            if isinstance(cwd, str) and os.path.isdir(cwd):
+                os.chdir(cwd)   # a project's .synapse.toml applies
+        except (OSError, ValueError):
+            pass   # the checks still run, with the home config alone
         out = handle(data)
         if out:
             print(out)
