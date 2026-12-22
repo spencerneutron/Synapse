@@ -73,7 +73,7 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 # deputy = true        # one line, once per session, when the session has briefed many implementers itself: hand the rest of a long workstream to a synapse:deputy, or, below Opus, tell the user about switching; false turns both off
 # deputy_after_fable = 5   # implementer briefs a Fable session makes before that line; 0 = never
 # deputy_after_opus = 10   # the same for an Opus session, and for the line below Opus; 0 = never
-# deputy_min_context = 100000  # tokens of context the session needs before the line, except on Fable; 0 = any
+# deputy_min_context = 100000  # tokens of context the session needs before the line; 0 = any
 
 [gate]
 # enabled = true       # PreToolUse: deny the next hands-on call once at [nudge] calls, 2x and 4x, above min_context

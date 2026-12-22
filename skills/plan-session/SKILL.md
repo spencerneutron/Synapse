@@ -112,12 +112,14 @@ Use this skill when:
    - Does something between its briefs need the user, a browser or an MCP tool?
      Then keep that part here, whoever runs the rest.
 
+   Take the first row that fits:
+
    | Estimate | Who runs it |
    |-|-|
-   | Fewer than 5 briefs (10 if you run on Opus) | You brief the roles directly. The default, also when you are not sure |
-   | 5 or more verified briefs (10 if you run on Opus), or repeated fix rounds | One `synapse:deputy` |
-   | 3 or more workstreams at once, each of several briefs | One deputy each, 3 or 4 at a time at most; the others wait |
    | The same small update again and again: a tracker, a log, a merge queue | One `synapse:keeper` |
+   | 5 or more verified briefs (10 if you run on Opus), or repeated fix rounds | One `synapse:deputy` |
+   | 3 or more workstreams at once, each of several briefs (3 or more) | One deputy each, 3 or 4 at a time at most; the others wait |
+   | Anything smaller, also when you are not sure | You brief the roles directly: the default |
 
    - A deputy costs its own start and its own reading, and saves you every
      report and fix round. From Opus it saves less than from Fable, so the

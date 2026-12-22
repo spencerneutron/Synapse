@@ -18,8 +18,8 @@ sessions.
   implementer whose brief says why.
 - **A deputy needs an Opus or Fable session.** Synapse is designed around a
   frontier model that decides and judges. A hook refuses a deputy when the
-  session runs on a smaller model, or on one it cannot tell, and says that a
-  switch to Opus makes one possible.
+  session runs on a smaller model, and says that a switch to Opus makes one
+  possible. It refuses one on a model it cannot tell, too.
 - **`synapse:keeper`.** A long-lived Sonnet role for one repetitive stream: a
   tracker, a log, a merge queue. The session sends it updates in batches with
   SendMessage; it answers `No change.` unless something failed or needs a
@@ -32,13 +32,13 @@ sessions.
 - **A rule for when to use a deputy.** The session briefs the roles directly by
   default. A workstream of 5 or more verified briefs (10 when the session runs on
   Opus) or repeated fix rounds goes to a deputy, and so does each of three or more
-  workstreams that run at once, four at a time at most. Implementation goes to a
+  workstreams of several briefs that run at once, four at a time at most. Implementation goes to a
   separate app session only when you ask. `/synapse:plan-session` has the
   questions for the estimate, and the `PLAN.md` template a place for it.
 - **One line when the plan was too small.** After more than 5 implementer briefs
-  on Fable, or 10 on Opus with a context of 100,000 tokens or more, a hook
-  suggests a deputy for the rest of the workstream: once per session, and not
-  while a checkpoint is due. On a smaller model it suggests, for you, a switch to
+  on Fable or 10 on Opus, and with a context of 100,000 tokens or more, a hook
+  suggests a deputy for the rest of the workstream: once per session, and not in
+  a turn in which Synapse asked for a checkpoint that is not written yet. On a smaller model it suggests, for you, a switch to
   Opus instead; that and the refusal above share one suggestion per session.
   Settings: `[nudge] deputy`, `deputy_after_fable`, `deputy_after_opus` and
   `deputy_min_context`. **What it misses:** it counts briefs, not workstreams, so

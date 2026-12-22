@@ -263,7 +263,7 @@ digest = true                # false stops the one line on each of your prompts
 deputy = true                # false stops the line that suggests a synapse:deputy (below Opus: switching to Opus)
 deputy_after_fable = 5       # implementers a Fable session briefs itself before that line, once per session; 0 = never
 deputy_after_opus = 10       # the same for an Opus session, and below Opus; 0 = never
-deputy_min_context = 100000  # tokens of context the session needs before that line, except on Fable
+deputy_min_context = 100000  # tokens of context the session needs before that line; 0 = any
 
 [gate]
 enabled = true       # false turns the PreToolUse deny and the Stop checkpoint ask off

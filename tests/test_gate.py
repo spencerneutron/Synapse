@@ -449,6 +449,21 @@ class DeputyGuardTests(GateBase):
                 self.assertIn(f"runs on {model}. Brief synapse:implementer", again)
                 self.assertNotIn("switch", again)
 
+    def test_no_suggestion_that_would_not_help(self):
+        sonnet, opus = self.call_entry("claude-sonnet-5-6"), self.call_entry("claude-opus-5-6")
+        for cfg in ("[agents]\ndelegate = false\n", "[agents]\ndeputy_dispatches = 0\n", "[agents\n"):
+            self.config(cfg)
+            self.assertNotIn("switch", self.dispatch(sonnet), cfg)       # refused on Opus as well
+        self.config("")
+        self.assertNotIn("switch", self.dispatch(self.call_entry("gateway-model")))
+        self.assertIsNone(self.dispatch(opus))
+        self.assertIn("switch this session to Opus", self.dispatch(sonnet))   # none of these spent it
+
+    def test_state_that_cannot_be_written_still_refuses(self):
+        with mock.patch.object(gate, "_claim", side_effect=PermissionError):
+            self.assertIn("switch this session to Opus", self.dispatch(self.call_entry("claude-sonnet-5-6")))
+            self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6")))
+
     def test_tiers(self):
         for model, want in (("claude-fable-5-2", "fable"), ("claude-mythos-5-2", "fable"), ("opus", "opus"),
                             ("claude-opus-5-6[1m]", "opus"), ("claude-fable-or-opus", "opus"), ("Claude-Sonnet-5-6", "below"),

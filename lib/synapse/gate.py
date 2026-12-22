@@ -440,7 +440,7 @@ UNTOLD = "has a model that could not be told"
 LEAD_GONE = ("Synapse: a deputy works only for an Opus or Fable lead that started it with an Agent call, and "
              "the lead session {state}. " + DEPUTY_STOPS)
 LEAD_UNKNOWN = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session's model could not be "
-                "told{model}. Try the same call once more. If it is refused again: " + BRIEF_DIRECTLY)
+                "told{model}. Try the same call once more. If it is refused again: " + BRIEF_DIRECTLY + ".")
 
 
 def claim_switch(paths, sid) -> bool:
@@ -450,6 +450,9 @@ def claim_switch(paths, sid) -> bool:
 
 
 def _switch_tip(paths, sid) -> str:
+    """The end of LEAD_BELOW: with the suggestion once per session, and only when it is true."""
+    if _closed(paths, None, None, DEPUTY)[0]:
+        return "."   # on Opus the config would refuse the deputy
     try:
         return SWITCH if sid is None or claim_switch(paths, sid) else "."
     except OSError:
@@ -467,9 +470,9 @@ def deputy_guard(paths, sid, data: dict, ti: dict) -> str:
         return _deny(DEPUTY_PLACE)
     lead = caller_model(data)
     if tier(lead) not in FRONTIER:
-        known = tier(lead) == "below"
-        name = lead if known else f" (it reads {lead[:60]!r})" if lead else ""
-        return _deny((LEAD_BELOW if known else LEAD_UNKNOWN).format(model=name) + _switch_tip(paths, sid))
+        if tier(lead) == "below":
+            return _deny(LEAD_BELOW.format(model=lead) + _switch_tip(paths, sid))
+        return _deny(LEAD_UNKNOWN.format(model=f" (it reads {lead[:60]!r})" if lead else ""))
     if _closed(paths, None, None, DEPUTY)[0]:
         return _deny(DEPUTY_OFF)
     if sid is not None:
@@ -528,7 +531,7 @@ def pre_tool(paths, sid: str, data: dict) -> str:
             try:
                 out = deputy_guard(paths, sid, data, ti)
             except (SystemExit, Exception):
-                out = _deny(LEAD_UNKNOWN.format(model="") + ".")
+                out = _deny(LEAD_UNKNOWN.format(model=""))
             if out:
                 return out
         return spawn_guard(paths, sid, data)

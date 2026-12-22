@@ -43,9 +43,10 @@ Synapse gives every session are in `instructions/`, not here.
   `[agents]` setting. A role that works beside the session's own work, so that
   an ordinary answer need not wait for it, goes in `gate.py`'s `SIDE_ROLES`; one
   that carries the session's work does not.
-- **When to use a deputy** is said in four places with the same numbers (5, and 10 for an
-  Opus lead): `core.md`, step 7 of `plan-session`, the deputy's `description`, and
-  the `[nudge] deputy_after_*` defaults. `tests/test_agents.py` compares them. Only one
+- **When to use a deputy** is said with the same numbers (5, and 10 for an Opus lead) in
+  `core.md`, step 7 of `plan-session`, the deputy's `description`, the
+  `[nudge] deputy_after_*` defaults, README, INSTALL and `docs/architecture.md`.
+  `tests/test_agents.py` compares them. Only one
   Synapse line per session may suggest a switch to Opus: claim it with
   `gate.claim_switch`.
 - **Skills call the CLI** (`synapse …`), never script paths. Name new skills

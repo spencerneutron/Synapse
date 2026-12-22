@@ -31,14 +31,19 @@ class Lead(unittest.TestCase):
         self.work.mkdir(parents=True)
         self.enterContext(mock.patch.dict(os.environ, SYNAPSE_HOME=str(self.home)))
         os.environ.pop("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", None)
-        self.model, self.ctx, self.lines = FABLE, 80000, []
+        self.model, self.ctx, self.lines, self.compacted = FABLE, 120000, [], False
 
     def config(self, text):
         (self.home / "config.toml").write_text(text)
 
+    def fresh_home(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        os.environ["SYNAPSE_HOME"] = str(self.home)
+
     def hook(self, event, module=nudge, **data):
         self.tr.write_text(json.dumps({"type": "assistant", "message": {"model": self.model, "content": [], "usage": {
-            "input_tokens": 0, "cache_read_input_tokens": self.ctx}}}) + "\n")
+            "input_tokens": 0, "cache_read_input_tokens": self.ctx}}}) + "\n" + self.compacted * (json.dumps(
+                {"type": "system", "subtype": "compact_boundary"}) + "\n"))
         out = module.handle({"session_id": "s1", "hook_event_name": event, "transcript_path": str(self.tr),
                              "cwd": str(self.proj), **data})
         if not out:
@@ -87,8 +92,7 @@ class SequenceTests(Lead):
                 self.briefs(3, self.handin, self.check, self.handin)
                 self.dispatch("reviewer")
                 self.assertEqual(self.lines, [])
-                self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                os.environ["SYNAPSE_HOME"] = str(self.home)
+                self.fresh_home()
 
     def test_a_review_heavy_small_session_stays_silent(self):
         self.ctx = 200000
@@ -100,8 +104,7 @@ class SequenceTests(Lead):
     def test_a_long_wave_draws_one_line(self):
         for self.model, limit in ((FABLE, 5), (OPUS, 10)):
             self.lines, self.ctx = [], 150000
-            self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-            os.environ["SYNAPSE_HOME"] = str(self.home)
+            self.fresh_home()
             self.briefs(limit, self.handin, self.check, self.handin)
             self.assertEqual(self.lines, [])
             self.briefs(1)
@@ -143,7 +146,8 @@ class SequenceTests(Lead):
             os.utime(f, (old, old))
         self.briefs(1)           # the count is new, the marker nine days old
         self.hook("SessionStart", source="startup", session_id="other")
-        self.briefs(1)
+        self.assertTrue((state / "context-s1.deputy-line").exists())
+        self.briefs(8)
         self.assertEqual(len(self.lines), 1)
         for f in state.glob("context-s1.*"):
             os.utime(f, (old, old))
@@ -166,11 +170,23 @@ class SequenceTests(Lead):
 
 
 class LeadModelTests(Lead):
-    def test_the_context_floor_holds_for_opus_only(self):
-        self.model, self.ctx = OPUS, 99999
-        self.briefs(15)
+    def test_the_context_floor(self):
+        for n, self.model in enumerate((OPUS, FABLE, SONNET), 1):
+            self.fresh_home()
+            self.ctx = 99999
+            for _ in range(15):          # small unrelated tasks, one prompt each
+                self.prompt("another small thing")
+                self.briefs(1)
+            self.assertEqual(len(self.lines), n - 1, self.model)
+            self.ctx = 100000
+            self.briefs(1)
+            self.assertEqual(len(self.lines), n, self.model)
+
+    def test_a_context_that_cannot_be_read_draws_nothing(self):
+        self.compacted = True                # no answer yet since the compaction
+        self.briefs(12)
         self.assertEqual(self.lines, [])
-        self.ctx = 100000
+        self.compacted = False
         self.briefs(1)
         self.assertEqual(len(self.lines), 1)
 
@@ -248,9 +264,25 @@ class CheckpointTests(Lead):
         self.config("[nudge]\ncontext_window = 300000\n")
         self.briefs(5)
         self.ctx = 185000
+        self.assertIn("/synapse:checkpoint", self.hook("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}))
+        self.handin()                                    # the context line is spent, and its turn is over
         self.assertIn("/synapse:checkpoint", self.hook("Stop", gate, last_assistant_message="Done."))
         self.briefs(1)
         self.assertEqual(self.lines, [])
+        self.resume()
+        self.briefs(1)
+        self.assertEqual(len(self.lines), 1)
+
+    def test_a_compaction_ends_the_wait_in_the_same_turn(self):
+        self.config("[nudge]\ncontext_window = 300000\n")
+        self.briefs(5)
+        self.ctx = 185000
+        self.briefs(2)
+        self.assertEqual(self.lines, [])
+        self.start("compact")
+        self.ctx = 110000
+        self.briefs(1)
+        self.assertEqual(len(self.lines), 1)
 
     def test_waits_after_the_idle_line(self):
         self.briefs(5)
@@ -267,14 +299,13 @@ class SettingTests(Lead):
     def test_thresholds_and_switches(self):
         for text, model, ctx, at in (
                 ("deputy = false", FABLE, 250000, None), ("deputy_after_fable = 0", FABLE, 250000, None),
-                ("deputy_after_fable = 2", FABLE, 0, 3), ("deputy_after_opus = 0", OPUS, 250000, None),
+                ("deputy_after_fable = 2", FABLE, 100000, 3), ("deputy_after_opus = 0", OPUS, 250000, None),
                 ("deputy_after_opus = 0", SONNET, 250000, None), ("deputy = false", SONNET, 250000, None),
-                ("deputy_after_opus = 0", FABLE, 0, 6),
+                ("deputy_after_opus = 0", FABLE, 100000, 6), ("deputy_min_context = 0", FABLE, 1, 6),
                 ("deputy_after_opus = 3\ndeputy_min_context = 0", OPUS, 0, 4),
-                ("deputy_min_context = 50000", OPUS, 50000, 11), ("calls = 0\ncontext_window = 0", FABLE, 0, 6)):
+                ("deputy_min_context = 50000", OPUS, 50000, 11), ("calls = 0\ncontext_window = 0", FABLE, 100000, 6)):
             with self.subTest(text=text, model=model):
-                self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                os.environ["SYNAPSE_HOME"] = str(self.home)
+                self.fresh_home()
                 self.config(f"[nudge]\n{text}\n")
                 self.model, self.ctx, self.lines, first = model, ctx, [], None
                 for n in range(1, 21):
@@ -318,6 +349,25 @@ class LineTests(Lead):
         self.assertIn("advice for you, not news for the user", nudge.DEPUTY_LINE)   # the relay rule
         self.assertIn("if not, carry on", nudge.DEPUTY_LINE)
         self.assertIn("Tell the user that once", nudge.SWITCH_LINE)
+
+    def test_an_error_leaves_the_other_lines_alone(self):
+        for error in (PermissionError, RuntimeError):
+            self.fresh_home()
+            self.config("[nudge]\ncontext_window = 150000\n")
+            with mock.patch.object(gate, "is_role", side_effect=error):
+                self.assertIn("/synapse:checkpoint", self.hook(
+                    "PostToolUse", tool_name="Agent", tool_input={"subagent_type": "synapse:implementer"}))
+
+    def test_parallel_hooks_print_it_once(self):
+        """Two hooks of one wave can both find no marker; the one that then claims it prints."""
+        def other_hook_claims(*_):
+            gate._claim(self.home / "state" / "context-s1.deputy-line")
+            return False
+        self.briefs(5)
+        with mock.patch.object(nudge, "checkpoint_open", side_effect=other_hook_claims) as last_check:
+            self.briefs(1)
+        self.assertTrue(last_check.called)
+        self.assertEqual(self.lines, [])
 
     def test_through_the_real_hook_command(self):
         self.config("[nudge]\ndeputy_after_fable = 1\n")

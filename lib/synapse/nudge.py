@@ -67,14 +67,14 @@ long-lived role's context cap (8), in one process.
 9. Deputy line. A lead that briefs more and more implementers itself may be running a workstream
    that a synapse:deputy should have. Every successful dispatch of a synapse:implementer by the
    main session is counted (context-<sid>.briefs, one byte each). On the first one past
-   [nudge] deputy_after_fable (default 5, Fable or Mythos) or deputy_after_opus (default 10), it
-   adds one line, once per session: on Opus only at deputy_min_context tokens of context
-   (default 100000) or more. A lead below Opus may have no deputy: past the Opus numbers it is
+   [nudge] deputy_after_fable (default 5, Fable or Mythos) or deputy_after_opus (default 10), and at
+   deputy_min_context tokens of context (default 100000) or more, it adds one line, once per
+   session. A lead below Opus may have no deputy: past the Opus numbers it is
    told, once, that the user could switch, unless gate.py's refusal has said so already (marker
    context-<sid>.switch). A model that cannot be told gets nothing. Silent when gate.py has allowed
    a deputy in this session (context-<sid>.deputy), when none could dispatch anybody, and while a
-   checkpoint that Synapse asked for in this turn is not written (context-<sid>.asked): it then
-   waits for the next brief. deputy = false turns it off, 0 for one of the two leads.
+   checkpoint that Synapse asked for in this turn is not written (context-<sid>.asked, cleared by
+   any prompt and by SessionStart): it then waits for a later brief. deputy = false turns it off, 0 for one of the two leads.
    A hook sees dispatches, not workstreams. So a long session of small unrelated tasks, or one wide
    wave with nothing after it, can draw the line, which is why it is worded as a condition. It
    misses fix rounds sent to a finished implementer with SendMessage, briefs to a general-purpose
@@ -307,12 +307,21 @@ SWITCH_LINE = ("Synapse: this session has now briefed {n} implementers itself. O
 
 
 def checkpoint_asked(paths, sid: str) -> None:
-    """Note that Synapse asked for a checkpoint in this turn (cleared by the next prompt)."""
+    """Note that Synapse asked for a checkpoint in this turn (cleared by checkpoint_moot)."""
     try:
         import gate
         f = gate._marker(paths, sid, "asked")
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b".")
+    except Exception:
+        pass
+
+
+def checkpoint_moot(paths, sid: str) -> None:
+    """A new turn began, or the context is a new one (a compaction in the middle of a turn)."""
+    try:
+        import gate
+        gate._marker(paths, sid, "asked").unlink()
     except Exception:
         pass
 
@@ -351,10 +360,9 @@ def deputy_line(paths, sid: str, data: dict) -> str:
     limit = s["nudge_deputy_after_fable" if lead == "fable" else "nudge_deputy_after_opus"]
     if not lead or limit == 0 or count <= limit:
         return ""
-    if lead != "fable":
-        u = continuation.last_usage(data.get("transcript_path"))
-        if (u["context"] if u else 0) < s["nudge_deputy_min_context"]:
-            return ""
+    u = continuation.last_usage(data.get("transcript_path"))
+    if (u["context"] if u else 0) < s["nudge_deputy_min_context"]:
+        return ""
     if gate._closed(paths, None, None, gate.DEPUTY)[0] or checkpoint_open(paths, sid, data) \
             or os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "").strip() == "1":
         return ""
@@ -489,12 +497,8 @@ def handle(data: dict) -> str:
             third = ""
         return emit(event, first, second, third)
     elif event == "UserPromptSubmit":
-        import gate
         import prompts
-        try:
-            gate._marker(paths, sid, "asked").unlink()   # a new turn
-        except OSError:
-            pass
+        checkpoint_moot(paths, sid)
         if prompts.is_machine(data.get("prompt")):
             return emit(event, stale_line(paths, sid, data))
         reset(paths, sid, keep_named=True)   # the user was already told what runs
@@ -504,6 +508,7 @@ def handle(data: dict) -> str:
         return emit(event, digest_line(paths), idle, stale_line(paths, sid, data))
     elif event == "SessionStart":
         prune(paths, sid)
+        checkpoint_moot(paths, sid)
         first = effort_start(paths, sid, data)
         try:
             second = continuation.resume_pointer(paths, data)

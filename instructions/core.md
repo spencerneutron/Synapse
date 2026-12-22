@@ -84,7 +84,7 @@ logs or transient output.
 ## Sub-agents and Waves
 
 Sub-agents see only their own prompt and your brief, not these rules.
-Prefer Synapse's role agents, which carry the rules for their job:
+Prefer Synapse's role agents, which carry their rules:
 
 | `subagent_type` | Use for | Model | Writes? |
 |-|-|-|-|
@@ -108,9 +108,10 @@ Prefer Synapse's role agents, which carry the rules for their job:
 - Independent briefs run as a wave.
 - **Deputy or not.** By default you brief the roles. Give a workstream (briefs
   toward one result) to a `synapse:deputy` when it will take 5 or more verified
-  briefs (10 if you run on Opus) or repeated fix rounds, or when 3 or more run
-  at once: one deputy each, at most 4 at a time. A repetitive stream goes to a
-  keeper. No separate app session for implementation unless the user asks.
+  briefs (10 if you run on Opus) or repeated fix rounds, or when 3 or more, each
+  of several briefs, run at once: one deputy each, at most 4 at a time. A
+  repetitive stream goes to a keeper. No separate app session for implementation
+  unless the user asks.
 - Of the roles, only the deputy (all but keeper), reviewer (scout, verifier)
   and implementer (scout) dispatch others; a hook denies the rest. Do not
   pre-run a reviewer's sweeps for it.
