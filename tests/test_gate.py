@@ -438,6 +438,29 @@ class PreToolTests(GateBase):
         self.assertFalse(self.count_file().exists())
         self.assertFalse(self.denied())
 
+    def test_session_start_clears_the_markers_with_the_count(self):
+        """After a compaction the count starts again, so the denies must too, with only hand-ins."""
+        self.set_count(20)
+        self.assertTrue(self.denied())   # claims 5, 10 and 20 at once
+        self.nudge("SessionStart", source="compact", cwd=str(self.proj))
+        self.assertFalse(self.count_file().exists())
+        self.nudge("UserPromptSubmit", prompt=TASK)
+        self.set_count(5)
+        self.assertTrue(self.denied())
+        self.assertFalse(self.denied())
+
+    def test_pruning_another_sessions_count_clears_its_markers(self):
+        self.set_count(5, sid="idle")
+        self.set_count(5, sid="busy")
+        self.assertTrue(self.denied(sid="idle") and self.denied(sid="busy"))
+        old = time.time() - 25 * 3600
+        os.utime(self.count_file("idle"), (old, old))
+        self.nudge("SessionStart", source="startup", cwd=str(self.proj))
+        self.assertFalse(self.count_file("idle").exists())
+        self.set_count(5, sid="idle")
+        self.assertTrue(self.denied(sid="idle"))
+        self.assertFalse(self.denied(sid="busy"))   # still counting: its markers stay
+
     def test_dispatch_resets_through_real_counting(self):
         for _ in range(5):
             self.nudge("PostToolUse", ctx=10000)

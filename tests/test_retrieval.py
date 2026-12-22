@@ -178,6 +178,10 @@ class RetrievalTests(unittest.TestCase):
         self.assertFalse({h["stored_path"] for h in first} & {h["stored_path"] for h in again})
         other = hint.find_hits("why do ops mail messages get signed", self.tmp, "sess-2", remember=False)
         self.assertEqual([h["stored_path"] for h in other], [h["stored_path"] for h in first])
+        notice = "<system-reminder>\nLinked sessions now: docs (working).\n</system-reminder>\n"
+        behind = hint.find_hits(notice + "why do ops mail messages get signed", self.tmp, "sess-4", remember=False)
+        self.assertEqual([(h["stored_path"], h["score"]) for h in behind],
+                         [(h["stored_path"], h["score"]) for h in first])   # searched without the notice
         off = self.tmp / "home" / "config.toml"
         off.write_text("[recall]\nauto = false\nmin_score = 0.3\n")
         self.assertEqual(hint.find_hits("why do ops mail messages get signed", self.tmp, "sess-3", True), [])

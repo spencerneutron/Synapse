@@ -11,8 +11,9 @@ nudge.py — hook-time reminders for the main session (1-6) and the reviewer's h
    CLI calls and edits under .claude-work/ are not counted. A dispatch (Agent,
    Task) or a person's prompt resets the count (and re-arms gate.py's deny and
    wait ask); a machine prompt (prompts.is_machine: a hand-in from a sub-agent, a
-   background task or another session) does not. Calls made inside a sub-agent
-   (hook input has agent_id) are ignored, except by 7.
+   background task or another session) does not. SessionStart (also after a
+   compaction) starts the count and those markers afresh. Calls made inside a
+   sub-agent (hook input has agent_id) are ignored, except by 7.
    When the context is at or above [gate] min_context, gate.py denies the next
    call instead and this line is not printed.
 2. Context nudge. After each matched tool call (Bash, PowerShell, Edit, Write,
@@ -112,12 +113,15 @@ def prune(paths, sid: str) -> None:
     state = paths.nudge_state(sid).parent
     own = paths.nudge_state(sid)
     now = time.time()
+    import gate
     for f in state.glob("nudge-*"):
         try:
             if f == own or (now - f.stat().st_mtime > STALE_S
                             and not f.name.startswith((own.stem + ".helpers-",
                                                        own.stem + ".shells-"))):
                 f.unlink()
+                if f.suffix == ".count":   # spent markers would silence the gate for the new count
+                    gate.clear(paths, f.stem[len("nudge-"):])
         except OSError:
             pass
     own_bind = paths.effort_state(sid)

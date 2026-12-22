@@ -11,7 +11,9 @@ where a reminder line was not enough.
    least [gate] min_context of the window (default 0.5; the window from
    continuation.window_for), the next hands-on call is denied once with a
    reason that names the cost and the role to brief. The retried call is
-   allowed: a speed bump, not a wall. Synapse CLI calls, .claude-work/ edits,
+   allowed: a speed bump, not a wall. A hand-in does not start a new step, so a
+   session that runs on hand-ins alone is denied at most three times, then not
+   again until a dispatch, a person's prompt or a SessionStart. Synapse CLI calls, .claude-work/ edits,
    and git commit, git push and gh pr commands are never denied. Below
    min_context the nudge's PostToolUse line runs instead.
 2. Stop-forced checkpoint (Stop). When the context is at or above 60% of the
@@ -22,8 +24,9 @@ where a reminder line was not enough.
 3. Wait for agents (Stop, after 2). When the Stop input's background_tasks
    lists a sub-agent still running, block once asking the session
    to end the turn with one line naming what it waits for, then verify the
-   report when it resumes. A person's prompt or a dispatch re-arms it; a hand-in
-   (prompts.is_machine) does not. The ask is skipped when the final message
+   report when it resumes. A person's prompt, a dispatch (Agent, Task) or a
+   SessionStart re-arms it; a hand-in (prompts.is_machine) and a SendMessage to an
+   agent do not. The ask is skipped when the final message
    (last_assistant_message) does not open by calling the work finished (Done,
    Fixed, Finished, Shipped, Complete, Merged, Pushed) and one sentence of its
    prose names both a wait and an agent, a role, or its report or findings.
