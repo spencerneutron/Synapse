@@ -97,11 +97,7 @@ def read_input() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def reset(paths, sid: str) -> None:
-    try:
-        paths.nudge_state(sid).unlink()
-    except OSError:
-        pass
+def rearm(paths, sid: str) -> None:
     try:
         import gate
         gate.clear(paths, sid)
@@ -109,19 +105,27 @@ def reset(paths, sid: str) -> None:
         pass
 
 
+def reset(paths, sid: str) -> None:
+    try:
+        paths.nudge_state(sid).unlink()
+    except OSError:
+        pass
+    rearm(paths, sid)
+
+
 def prune(paths, sid: str) -> None:
     state = paths.nudge_state(sid).parent
     own = paths.nudge_state(sid)
     now = time.time()
-    import gate
+    rearm(paths, sid)   # spent markers would silence the gate for the new count
     for f in state.glob("nudge-*"):
         try:
             if f == own or (now - f.stat().st_mtime > STALE_S
                             and not f.name.startswith((own.stem + ".helpers-",
                                                        own.stem + ".shells-"))):
                 f.unlink()
-                if f.suffix == ".count":   # spent markers would silence the gate for the new count
-                    gate.clear(paths, f.stem[len("nudge-"):])
+                if f.suffix == ".count":
+                    rearm(paths, f.stem[len("nudge-"):])
         except OSError:
             pass
     own_bind = paths.effort_state(sid)

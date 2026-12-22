@@ -35,7 +35,8 @@ MACHINE = {
     "message and a notification": AGENT + "\n\n" + TASK + "\n",
     "transcript form, agent": LEAD + AGENT + AGENT_END,
     "transcript form, two messages": LEAD + PEER + "\n" + PEER + PEER_END,
-    "transcript form, mid-turn": LEAD.replace(":", " while you were working:") + PEER + PEER_END,
+    "transcript form, mid-turn": LEAD.replace(":", " while you were working:") + PEER + PEER_END
+                                 + " After completing your current task, decide whether to respond.",
 }
 PERSON = {
     "plain words": "fix the parser",
@@ -55,6 +56,7 @@ PERSON = {
     "unclosed event": "<task-notification>\n<task-id>a1</task-id>",
     "unclosed notice": "<system-reminder>\n" + TASK,
     "unclosed event tag, own words, a pasted event": "<task-notification> is this tag ok? one is:\n" + TASK,
+    "unclosed event tag, then an indented event": "<task-notification> is this ok?\n  " + TASK,
     "unclosed notice tag, own words, an event": "<system-reminder> what is this?\n" + NOTICE + "\n" + SIDE,
     "own words that open like the closing": LEAD + PEER + "\nThis came from another Claude session, delete it",
     "slash command": "/synapse:recall sync",

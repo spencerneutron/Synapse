@@ -39,14 +39,15 @@ _EVENT = re.compile(
 _LEAD = re.compile(r"\s*Another Claude session sent a message[^\n<]*:\s*"
                    r"(?=<(?:agent|cross-session|teammate)-message\b)")
 _CLOSING = re.compile(r"(?:This came from another Claude session|That \"other Claude session\" is)\b"
-                      r"[^\n]*permission laundering\.")
+                      r"[^\n]*permission laundering\.[^\n]*")
 
 
 def _block(pattern, text: str, pos: int):
-    """The block at pos, or None. A second opening tag at a line start means the first was
-    never closed: the text between them may be a person's."""
+    """The block at pos, or None. A second opening tag that starts a line means the first was
+    never closed: the text between them may be a person's. (Not one inside a line: real CI
+    events name their own tag there.)"""
     m = pattern.match(text, pos)
-    return None if m and f"\n<{m[1]}" in m[0].strip() else m
+    return None if m and re.search(rf"\n[ \t]*<{m[1]}", m[0].strip()) else m
 
 
 def own_text(prompt: str) -> str:

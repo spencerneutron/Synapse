@@ -697,6 +697,15 @@ class WaitTests(GateBase):
         self.nudge("UserPromptSubmit", ctx=10000)        # a new prompt re-arms it
         self.assertEqual(self.stop(RUNNING), {"decision": "block", "reason": WAIT})
 
+    def test_session_start_rearms_without_a_count_file(self):
+        """A session that only dispatches has a spent wait marker and no count."""
+        self.nudge("PostToolUse", ctx=10000, tool="Agent")
+        self.assertIsNotNone(self.stop(RUNNING))
+        self.assertFalse(self.count_file().exists())
+        self.assertIsNone(self.stop(RUNNING))
+        self.nudge("SessionStart", ctx=10000, source="compact", cwd=str(self.proj))
+        self.assertIsNotNone(self.stop(RUNNING))
+
     def test_a_run_of_hand_ins_draws_one_block(self):
         blocks = 0
         for text in list(MACHINE.values()) * 2:
