@@ -99,14 +99,48 @@ Use this skill when:
    - resolve inconsistencies
    - confirm the plan reflects what the session hooks surfaced
 
-7. Run each step by its role:
+7. Decide who runs each workstream: the briefs that lead to one result, with its
+   own files and its own check. (One brief is no workstream, and independent
+   single briefs are a wave.) Estimate each one:
+
+   - How many changes is it, each small enough for one implementer to make and
+     prove?
+   - How many fix rounds? Expect several when the area is new, when a check
+     exists that no brief can fully describe, or when similar work took several
+     rounds before. Count one brief per round.
+   - How many workstreams run at the same time, on files of their own?
+   - Does something between its briefs need the user, a browser or an MCP tool?
+     Then keep that part here, whoever runs the rest.
+
+   | Estimate | Who runs it |
+   |-|-|
+   | Fewer than 5 briefs (10 if you run on Opus) | You brief the roles directly. The default, also when you are not sure |
+   | 5 or more verified briefs (10 if you run on Opus), or repeated fix rounds | One `synapse:deputy` |
+   | 3 or more workstreams at once, each of several briefs | One deputy each, 3 or 4 at a time at most; the others wait |
+   | The same small update again and again: a tracker, a log, a merge queue | One `synapse:keeper` |
+
+   - A deputy costs its own start and its own reading, and saves you every
+     report and fix round. From Opus it saves less than from Fable, so the
+     workstream has to be larger.
+   - Below Opus there is no deputy (a hook refuses it): brief the roles
+     directly, whatever the size.
+   - Do not start a separate app session for implementation unless the user asks
+     for one: it is hard to steer, it can change the same files, and the user
+     loses track of which session holds what.
+   - Write the estimate under `## Workstreams` in `PLAN.md`. When a workstream
+     you run yourself outgrows it, give the rest to a deputy, with what is done
+     and what failed. Synapse adds one line when you have briefed many
+     implementers yourself; it cannot see workstreams, so you decide.
+
+8. Run each step by its role:
 
    - a step whose role is `main` (dialogue, decisions, planning files, a
      handful of calls) runs in the main session
    - every other step gets a brief: goal, files, done condition, what is
      ruled out, run path, attempt limit
    - dispatch it to the step's role (`synapse:implementer`, `verifier`,
-     `researcher`, `reviewer`, `scout`)
+     `researcher`, `reviewer`, `scout`; a whole workstream to a `deputy`, with
+     what the user allowed and a state file path in the planning folder)
    - verify the report; treat it as a claim
    - log the result in `EXECUTION.md` under `## Progress log`
    - a step needing more than about five tool calls or three files is not
@@ -115,7 +149,7 @@ Use this skill when:
      `main` or in a `general-purpose` agent: the roles have no such tools
    - if steps in `EXECUTION.md` carry no role, add one when you read it
 
-8. Update PLAN.md only when:
+9. Update PLAN.md only when:
 
    - a decision is made
    - scope changes

@@ -12,6 +12,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from helpers import LIB  # noqa: F401  (sets up sys.path)
+
+import nudge as hook
+
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "usage-report.py"
 _spec = importlib.util.spec_from_file_location("usage_report", TOOL)
 ur = importlib.util.module_from_spec(_spec)
@@ -326,6 +330,7 @@ class HookTests(Case):
             nudge("Synapse: 9 shell calls in this review."),
             nudge("Synapse: the context is about 150k."),
             nudge("Synapse: idle 70 minutes."),
+            nudge(hook.DEPUTY_LINE.format(n=6)), nudge(hook.SWITCH_LINE.format(n=11)),
             nudge("Synapse recall (automatic): a note", "UserPromptSubmit"),
             nudge("Synapse: idle 70 minutes.", "SessionStart"),  # not a nudge event
         ])
@@ -334,7 +339,8 @@ class HookTests(Case):
         self.assertEqual(t["gate_denials"], {"main": 2, "sub": 1})
         self.assertEqual(t["helper_denials"], {"main": 1, "sub": 0})
         self.assertEqual(t["nudges"], {"digest line": 2, "hands-on count": 1, "review shell count": 1,
-                                       "context size": 1, "idle cache": 1, "recall hint": 1})
+                                       "context size": 1, "idle cache": 1, "recall hint": 1,
+                                       "deputy suggestion": 1, "Opus suggestion": 1})
 
 
 class WordingTests(unittest.TestCase):

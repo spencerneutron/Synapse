@@ -1,5 +1,71 @@
 # Changelog
 
+## 2.12.0 — 2026-12-22 — Long-lived roles: a keeper and a deputy
+
+No store schema change. In a large session, every report, fix round and status
+update used to go through the main session's context. This release adds two
+roles that take that work out of it, a rule for when they are worth it, and one
+line that reminds the session when the work outgrew its plan. Small sessions
+work as before. Update with `claude plugin update synapse@synapse` and start new
+sessions.
+
+### Added
+
+- **`synapse:deputy`.** A long-lived Opus role that runs one workstream: it
+  briefs the wave roles, checks their results, runs the fix rounds and hands
+  back a verified result. The session hears only of milestones, deliverables and
+  blockers. The workers stay on their own models; `opus` is allowed only for an
+  implementer whose brief says why.
+- **A deputy needs an Opus or Fable session.** Synapse is designed around a
+  frontier model that decides and judges. A hook refuses a deputy when the
+  session runs on a smaller model, or on one it cannot tell, and says that a
+  switch to Opus makes one possible.
+- **`synapse:keeper`.** A long-lived Sonnet role for one repetitive stream: a
+  tracker, a log, a merge queue. The session sends it updates in batches with
+  SendMessage; it answers `No change.` unless something failed or needs a
+  decision.
+- **Both are replaced before they get expensive.** They keep a state file in the
+  planning folder. A hook tells them when their context reaches
+  `[agents] keeper_context` (60000 tokens) or `deputy_context` (120000), and a
+  fresh one goes on from the file. `[agents] deputy_dispatches` (30) limits the
+  workers of one deputy; 0 refuses every deputy.
+- **A rule for when to use a deputy.** The session briefs the roles directly by
+  default. A workstream of 5 or more verified briefs (10 when the session runs on
+  Opus) or repeated fix rounds goes to a deputy, and so does each of three or more
+  workstreams that run at once, four at a time at most. Implementation goes to a
+  separate app session only when you ask. `/synapse:plan-session` has the
+  questions for the estimate, and the `PLAN.md` template a place for it.
+- **One line when the plan was too small.** After more than 5 implementer briefs
+  on Fable, or 10 on Opus with a context of 100,000 tokens or more, a hook
+  suggests a deputy for the rest of the workstream: once per session, and not
+  while a checkpoint is due. On a smaller model it suggests, for you, a switch to
+  Opus instead; that and the refusal above share one suggestion per session.
+  Settings: `[nudge] deputy`, `deputy_after_fable`, `deputy_after_opus` and
+  `deputy_min_context`. **What it misses:** it counts briefs, not workstreams, so
+  a long session of small tasks can draw it, and fix rounds sent to a finished
+  implementer do not count.
+- `tools/live-check-keeper.sh` and `tools/live-check-deputy.sh` check a keeper's
+  and a deputy's life in one headless session each (they cost money, so they ask
+  for `--yes`).
+
+### Changed
+
+- **Wait gate.** While only a keeper runs, an ordinary answer is not held; a
+  claim of finished or merged work is.
+- State files of a session are pruned together, when the newest is 7 days old.
+  Before, one that was written once could be pruned while its session was still
+  at work, and a line that comes once could have come again.
+
+### Checked, and not
+
+- The numbers behind the rule and the line (5, 10, 100,000) are estimates. A
+  replay over the transcripts of one machine shows when the line would have come
+  ([architecture](docs/architecture.md#when-to-use-a-deputy)), not that a deputy
+  would have cost less. The next large session is to be measured with
+  `tools/usage-report.py`.
+- The live checks ran on macOS, as single runs. Nothing was run on a real Windows
+  machine; CI runs the unit tests there.
+
 ## 2.11.0 — 2026-12-22 — Quieter multi-agent sessions
 
 No store schema change. A session that waits on several agents used to spend

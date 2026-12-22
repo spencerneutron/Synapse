@@ -441,10 +441,20 @@ class DeputyGuardTests(GateBase):
         for model in ("claude-sonnet-5-6", "claude-haiku-5-5", "us.anthropic.claude-sonnet-4-5-v1:0",
                       "claude-3-5-sonnet-20241022", "claude-instant-1.2"):
             with self.subTest(model=model):
-                reason = self.dispatch(self.call_entry(model))
+                reason = self.dispatch(self.call_entry(model), session_id=model)
                 self.assertIn(f"runs on {model}.", reason)
                 self.assertIn("switch this session to Opus", reason)
                 self.assertIn("Brief synapse:implementer", reason)
+                again = self.dispatch(self.call_entry(model), session_id=model)   # suggested once per session
+                self.assertIn(f"runs on {model}. Brief synapse:implementer", again)
+                self.assertNotIn("switch", again)
+
+    def test_tiers(self):
+        for model, want in (("claude-fable-5-2", "fable"), ("claude-mythos-5-2", "fable"), ("opus", "opus"),
+                            ("claude-opus-5-6[1m]", "opus"), ("claude-fable-or-opus", "opus"), ("Claude-Sonnet-5-6", "below"),
+                            ("claude-haiku-5-5", "below"), ("sonnet-or-fable", ""), ("opusplan", ""), ("gpt-4o", ""),
+                            ("", ""), (None, ""), (5, "")):
+            self.assertEqual(gate.tier(model), want, model)
 
     def test_the_model_is_that_of_this_very_call(self):
         # Seen live: at the hook's start the transcript ends with the turn before a /model switch.

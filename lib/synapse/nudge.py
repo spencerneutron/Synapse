@@ -1,5 +1,5 @@
 """
-nudge.py — hook-time reminders for the main session (1-6), the reviewer's helper line (7) and a
+nudge.py — hook-time reminders for the main session (1-6, 9), the reviewer's helper line (7) and a
 long-lived role's context cap (8), in one process.
 
   synapse nudge --hook   # PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart
@@ -64,6 +64,23 @@ long-lived role's context cap (8), in one process.
    compaction) the line is armed again. The transcript's place beside the session's
    is Claude Code's undocumented layout: when it is not there, no line, and the
    fallback is the keeper's own count of messages, or gate.py's limit of a deputy's dispatches.
+9. Deputy line. A lead that briefs more and more implementers itself may be running a workstream
+   that a synapse:deputy should have. Every successful dispatch of a synapse:implementer by the
+   main session is counted (context-<sid>.briefs, one byte each). On the first one past
+   [nudge] deputy_after_fable (default 5, Fable or Mythos) or deputy_after_opus (default 10), it
+   adds one line, once per session: on Opus only at deputy_min_context tokens of context
+   (default 100000) or more. A lead below Opus may have no deputy: past the Opus numbers it is
+   told, once, that the user could switch, unless gate.py's refusal has said so already (marker
+   context-<sid>.switch). A model that cannot be told gets nothing. Silent when gate.py has allowed
+   a deputy in this session (context-<sid>.deputy), when none could dispatch anybody, and while a
+   checkpoint that Synapse asked for in this turn is not written (context-<sid>.asked): it then
+   waits for the next brief. deputy = false turns it off, 0 for one of the two leads.
+   A hook sees dispatches, not workstreams. So a long session of small unrelated tasks, or one wide
+   wave with nothing after it, can draw the line, which is why it is worded as a condition. It
+   misses fix rounds sent to a finished implementer with SendMessage, briefs to a general-purpose
+   agent, and what the lead does itself. Verifiers and reviewers are not counted: a small change
+   that is reviewed often is no workstream. Nor are hand-ins: whether a result arrives as one
+   depends on where the session runs, and it names no role.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
@@ -155,14 +172,20 @@ def prune(paths, sid: str) -> None:
                 f.unlink()
         except OSError:
             pass
-    own_ctx = paths.context_state(sid).stem
+    sessions = {}   # a session's files go together: a marker must not expire while its session works
     for f in state.glob("context-*"):
         try:
-            if f.name.split(".")[0] != own_ctx \
-                    and now - f.stat().st_mtime > CONTEXT_STALE_S:
-                f.unlink()
+            sessions.setdefault(f.name.split(".")[0], []).append((f.stat().st_mtime, f))
         except OSError:
             pass
+    sessions.pop(paths.context_state(sid).stem, None)
+    for files in sessions.values():
+        if now - max(t for t, _ in files) > CONTEXT_STALE_S:
+            for _, f in files:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
 
 
 def agent_file(paths, sid: str, aid, kind: str) -> Path:
@@ -273,6 +296,71 @@ def cap_line(paths, sid: str, data: dict) -> str:
     if not gate._claim(agent_file(paths, sid, aid, f"cap{(ctx - cap) // max(cap // 4, CAP_STEP)}")):
         return ""
     return CAP_LINE.format(ctx=continuation._k(ctx), cap=continuation._k(cap))
+
+
+IMPLEMENTER = "synapse:implementer"
+DEPUTY_LINE = ("Synapse: this session has now briefed {n} implementers itself. If one workstream still has several "
+               "briefs or fix rounds ahead, hand the rest of it to one synapse:deputy; if not, carry on. This is "
+               "advice for you, not news for the user.")
+SWITCH_LINE = ("Synapse: this session has now briefed {n} implementers itself. On Opus (/model opus) it could hand "
+               "such a workstream to a synapse:deputy. Tell the user that once, in one sentence, and carry on.")
+
+
+def checkpoint_asked(paths, sid: str) -> None:
+    """Note that Synapse asked for a checkpoint in this turn (cleared by the next prompt)."""
+    try:
+        import gate
+        f = gate._marker(paths, sid, "asked")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b".")
+    except Exception:
+        pass
+
+
+def checkpoint_open(paths, sid: str, data: dict) -> bool:
+    """True when Synapse asked for a checkpoint in this turn and ## Resume was not written since."""
+    import continuation
+    import gate
+    try:
+        since = gate._marker(paths, sid, "asked").stat().st_mtime
+    except OSError:
+        return False
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
+    written = continuation.resume_written(paths.find_work_dir(Path(cwd), session_id=sid) / "EXECUTION.md")
+    return written is None or written.timestamp() + gate.CHECKPOINT_SLACK_S < since
+
+
+def deputy_line(paths, sid: str, data: dict) -> str:
+    """After the main session's dispatch of an implementer: count it, and once per session, past the
+    count set for this lead's model, one line that suggests a deputy (see 9)."""
+    ti = data.get("tool_input")
+    if data.get("tool_name") not in DISPATCH or data.get("hook_event_name") != "PostToolUse" \
+            or not isinstance(ti, dict) or str(data.get("agent_type") or "").startswith("synapse:"):
+        return ""   # the last: `claude --agent synapse:<role>`, which may have no deputy
+    import continuation
+    import gate
+    if not gate.is_role(ti.get("subagent_type"), IMPLEMENTER):
+        return ""
+    count = bump(gate._marker(paths, sid, "briefs"))
+    s = paths.settings()
+    told = gate._marker(paths, sid, "deputy-line")
+    if not s["nudge_deputy"] or told.exists() or gate._marker(paths, sid, "deputy").exists():
+        return ""
+    model = data.get("model")
+    lead = gate.tier(model) or gate.tier(continuation.newest_model(data.get("transcript_path")))
+    limit = s["nudge_deputy_after_fable" if lead == "fable" else "nudge_deputy_after_opus"]
+    if not lead or limit == 0 or count <= limit:
+        return ""
+    if lead != "fable":
+        u = continuation.last_usage(data.get("transcript_path"))
+        if (u["context"] if u else 0) < s["nudge_deputy_min_context"]:
+            return ""
+    if gate._closed(paths, None, None, gate.DEPUTY)[0] or checkpoint_open(paths, sid, data) \
+            or os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "").strip() == "1":
+        return ""
+    if lead not in gate.FRONTIER and not gate.claim_switch(paths, sid) or not gate._claim(told):
+        return ""
+    return (DEPUTY_LINE if lead in gate.FRONTIER else SWITCH_LINE).format(n=count)
 
 
 def count_call(paths, sid: str) -> int:
@@ -393,15 +481,27 @@ def handle(data: dict) -> str:
             second = continuation.context_nudge(paths, sid, data)
         except Exception:
             second = ""
-        return emit(event, first, second)
+        if second:
+            checkpoint_asked(paths, sid)
+        try:
+            third = deputy_line(paths, sid, data)
+        except Exception:
+            third = ""
+        return emit(event, first, second, third)
     elif event == "UserPromptSubmit":
+        import gate
         import prompts
+        try:
+            gate._marker(paths, sid, "asked").unlink()   # a new turn
+        except OSError:
+            pass
         if prompts.is_machine(data.get("prompt")):
             return emit(event, stale_line(paths, sid, data))
         reset(paths, sid, keep_named=True)   # the user was already told what runs
-        return emit(event, digest_line(paths),
-                    continuation.resume_time_line(paths, data, sid),
-                    stale_line(paths, sid, data))
+        idle = continuation.resume_time_line(paths, data, sid)
+        if idle:
+            checkpoint_asked(paths, sid)
+        return emit(event, digest_line(paths), idle, stale_line(paths, sid, data))
     elif event == "SessionStart":
         prune(paths, sid)
         first = effort_start(paths, sid, data)

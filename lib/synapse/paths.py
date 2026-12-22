@@ -70,6 +70,10 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 #                           # unset: Claude Code's auto-compact point (its window less 33k), else the
 #                           # model; lowered by the session's last auto-compaction (see README)
 # digest = true        # one line on each of your prompts (not on hand-ins): when to brief a role, and that the Stop hook checks the final message; false turns it off
+# deputy = true        # one line, once per session, when the session has briefed many implementers itself: hand the rest of a long workstream to a synapse:deputy, or, below Opus, tell the user about switching; false turns both off
+# deputy_after_fable = 5   # implementer briefs a Fable session makes before that line; 0 = never
+# deputy_after_opus = 10   # the same for an Opus session, and for the line below Opus; 0 = never
+# deputy_min_context = 100000  # tokens of context the session needs before the line, except on Fable; 0 = any
 
 [gate]
 # enabled = true       # PreToolUse: deny the next hands-on call once at [nudge] calls, 2x and 4x, above min_context
@@ -190,6 +194,13 @@ def settings(cwd: Path | None = None) -> dict:
                                 lambda v: v is None or (isinstance(v, int) and v >= 0),
                                 "a whole number, 0 or more"),
         "nudge_digest": value("nudge", "digest", True, lambda v: True, "true or false"),
+        "nudge_deputy": value("nudge", "deputy", True, lambda v: True, "true or false"),
+        "nudge_deputy_after_fable": value("nudge", "deputy_after_fable", 5,
+                                          lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
+        "nudge_deputy_after_opus": value("nudge", "deputy_after_opus", 10,
+                                         lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
+        "nudge_deputy_min_context": value("nudge", "deputy_min_context", 100000,
+                                          lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
         "gate_enabled": value("gate", "enabled", True, lambda v: True, "true or false"),
         "gate_min_context": float(value("gate", "min_context", 0.5,
                                         lambda v: isinstance(v, (int, float)) and 0 <= v <= 1,

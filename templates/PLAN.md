@@ -24,6 +24,13 @@ surfaces into the plan. Delete the section if the project has none. -->
 1. <Step, what it delivers, and why it comes first.>
 2. <...>
 
+## Workstreams
+
+<!-- Only when there is more than one, or one that a deputy may run (/synapse:plan-session,
+step 7). Otherwise delete the section. Note what it really took when it is done. -->
+
+- <Result, files> — <N> briefs, <few | repeated> fix rounds — <direct | deputy | keeper>
+
 ## Decision Log
 
 - (<YYYY-MM-DD>) **<Decision>.** Rationale: <why>. Alternatives: <what lost>.

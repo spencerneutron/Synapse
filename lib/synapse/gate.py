@@ -140,9 +140,10 @@ HELPERS = {"synapse:reviewer": ("synapse:scout", "synapse:verifier"),
                     "synapse:researcher", "synapse:scout")}
 # The setting that holds a role's dispatch limit, where it is not max_helpers.
 LIMITS = {DEPUTY: "agents_deputy_dispatches"}
-# Model families by name: what a deputy's lead may run on, and what is below that.
-_FRONTIER = re.compile(r"(?<![a-z])(?:opus|fable|mythos)(?![a-z])", re.I)
-_BELOW = re.compile(r"(?<![a-z])(?:sonnet|haiku|instant)(?![a-z])", re.I)
+# Model families by name, highest first (see tier), and what a deputy's lead may run on.
+_TIERS = tuple((name, re.compile(rf"(?<![a-z])(?:{families})(?![a-z])", re.I)) for name, families in
+               (("fable", "fable|mythos"), ("opus", "opus"), ("below", "sonnet|haiku|instant")))
+FRONTIER = ("fable", "opus")
 MODEL_WAIT_S = 3.0   # for the transcript entry of the call; the hook's own timeout is 10 s
 # The line with the reason; a bare <placeholder> is none.
 _WHY_OPUS = re.compile(r"^[ \t>*_+#`\d.)-]*why opus[ \t*_`]*:[ \t*_`:]*(?!<[^>\n]*>[ \t*_`.]*$)[^\s*_`:][^\n]{14,}",
@@ -390,19 +391,19 @@ def spawn_guard(paths, sid, data: dict) -> str:
         return ""
 
 
-def is_deputy(name) -> bool:
+def is_role(name, role: str) -> bool:
     """Claude Code finds an agent whatever the case and the spaces around its name (seen live), so
     the comparison drops everything but letters and digits."""
-    return isinstance(name, str) and "".join(
-        c for c in unicodedata.normalize("NFKC", name).casefold() if c.isalnum()) == "synapsedeputy"
+    def plain(s):
+        return "".join(c for c in unicodedata.normalize("NFKC", s).casefold() if c.isalnum())
+    return isinstance(name, str) and plain(name) == plain(role)
 
 
 def tier(model) -> str:
-    """"frontier" (Opus and above), "below", or "" for a model name that tells neither."""
-    if not isinstance(model, str):
-        return ""
-    up, down = _FRONTIER.search(model), _BELOW.search(model)
-    return "" if bool(up) == bool(down) else "frontier" if up else "below"
+    """"fable" (Fable, Mythos), "opus", "below" (Sonnet, Haiku), or "" for a model name that tells
+    none of them, or one of the first two and "below". A name with both of the first two is "opus"."""
+    found = [name for name, rx in _TIERS if isinstance(model, str) and rx.search(model)]
+    return "" if not found or len(found) > 1 and "below" in found else found[-1]
 
 
 def caller_model(data: dict) -> str:
@@ -430,8 +431,9 @@ DEPUTY_PLACE = ("Synapse: a synapse:deputy works in this session's checkout, whe
                 "Drop the isolation parameter; its workers can have worktrees.")
 DEPUTY_OFF = ("Synapse: a synapse:deputy could dispatch nobody: the Synapse config is invalid, or [agents] "
               "delegate is false or deputy_dispatches is 0. Brief the roles directly.")
-BRIEF_DIRECTLY = ("Brief synapse:implementer, synapse:verifier and the other roles directly, and tell the user "
-                  "once that a deputy becomes possible when they switch this session to Opus (/model opus).")
+BRIEF_DIRECTLY = "Brief synapse:implementer, synapse:verifier and the other roles directly"
+SWITCH = (", and tell the user once that a deputy becomes possible when they switch this session to Opus "
+          "(/model opus).")
 LEAD_BELOW = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session runs on {model}. "
               + BRIEF_DIRECTLY)
 UNTOLD = "has a model that could not be told"
@@ -439,6 +441,19 @@ LEAD_GONE = ("Synapse: a deputy works only for an Opus or Fable lead that starte
              "the lead session {state}. " + DEPUTY_STOPS)
 LEAD_UNKNOWN = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session's model could not be "
                 "told{model}. Try the same call once more. If it is refused again: " + BRIEF_DIRECTLY)
+
+
+def claim_switch(paths, sid) -> bool:
+    """True for the one Synapse line of this session that may suggest a switch to Opus: a refusal
+    here or the nudge's line about a long run of briefs (nudge.deputy_line)."""
+    return _claim(_marker(paths, sid, "switch"))
+
+
+def _switch_tip(paths, sid) -> str:
+    try:
+        return SWITCH if sid is None or claim_switch(paths, sid) else "."
+    except OSError:
+        return SWITCH
 
 
 def deputy_guard(paths, sid, data: dict, ti: dict) -> str:
@@ -451,10 +466,10 @@ def deputy_guard(paths, sid, data: dict, ti: dict) -> str:
     if ti.get("isolation"):
         return _deny(DEPUTY_PLACE)
     lead = caller_model(data)
-    if tier(lead) != "frontier":
+    if tier(lead) not in FRONTIER:
         known = tier(lead) == "below"
         name = lead if known else f" (it reads {lead[:60]!r})" if lead else ""
-        return _deny((LEAD_BELOW if known else LEAD_UNKNOWN).format(model=name))
+        return _deny((LEAD_BELOW if known else LEAD_UNKNOWN).format(model=name) + _switch_tip(paths, sid))
     if _closed(paths, None, None, DEPUTY)[0]:
         return _deny(DEPUTY_OFF)
     if sid is not None:
@@ -509,11 +524,11 @@ def pre_tool(paths, sid: str, data: dict) -> str:
         return message_guard(data)
     if data.get("tool_name") in DISPATCH:
         ti = data.get("tool_input")
-        if isinstance(ti, dict) and is_deputy(ti.get("subagent_type")):
+        if isinstance(ti, dict) and is_role(ti.get("subagent_type"), DEPUTY):
             try:
                 out = deputy_guard(paths, sid, data, ti)
             except (SystemExit, Exception):
-                out = _deny(LEAD_UNKNOWN.format(model=""))
+                out = _deny(LEAD_UNKNOWN.format(model="") + ".")
             if out:
                 return out
         return spawn_guard(paths, sid, data)
@@ -595,7 +610,11 @@ def stop(paths, sid: str, data: dict) -> str:
         pass
     if data.get("stop_hook_active"):
         return ""
-    return checkpoint_ask(paths, sid, data, s, scanned) or wait_ask(paths, sid, data, s)
+    out = checkpoint_ask(paths, sid, data, s, scanned)
+    if out:
+        import nudge
+        nudge.checkpoint_asked(paths, sid)
+    return out or wait_ask(paths, sid, data, s)
 
 
 def waiting_text(msg: str) -> bool:

@@ -61,7 +61,9 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_and_overrides(self):
         self.assertEqual(paths.settings(), {"recall_auto": True, "min_score": paths.DEFAULT_MIN_SCORE,
                                             "max_hits": 3, "nudge_calls": 5, "context_window": None,
-                                            "nudge_digest": True, "compact_guide": True,
+                                            "nudge_digest": True, "nudge_deputy": True,
+                                            "nudge_deputy_after_fable": 5, "nudge_deputy_after_opus": 10,
+                                            "nudge_deputy_min_context": 100000, "compact_guide": True,
                                             "extract_remind": True, "facts_at_start": True,
                                             "gate_enabled": True, "gate_min_context": 0.5,
                                             "gate_checkpoint": True, "gate_wait_for_agents": True, "extract_accept": "auto", "extract_artifacts": True, "extract_on_exit": False,

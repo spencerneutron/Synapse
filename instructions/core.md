@@ -18,7 +18,7 @@ rules decide *when*.
 | Emit | `synapse:emission-contract` | Reference only; the Stop hook checks every final message |
 | Checkpoint | `/synapse:checkpoint` | Between stages of a long request, before a pause, when Synapse reports a large context, or when the Stop gate asks; then continue |
 | Archive | `/synapse:end-session` | The session itself is closing, not just a task: it writes notes from live context, archives, and extracts last. If the session ends without it, the SessionEnd hook archives the files as they stand |
-| Extract | `/synapse:extract-session` | Runs last inside `/synapse:end-session`; on its own when the user asks (for example for a session the hook archived) |
+| Extract | `/synapse:extract-session` | Runs last inside `/synapse:end-session`; on its own when the user asks |
 | Recover | `/synapse:workflow-recovery` | A background workflow or agent fleet died or was stopped: before relaunching anything |
 
 ## Execution
@@ -79,12 +79,11 @@ logs or transient output.
 - Cache conclusions in `PLAN.md` (Decision Log) instead of recomputing them.
 - When the user states a fact or a decision, write it to `PLAN.md` before
   the next step, creating the file if it does not exist.
-- When the context is large, run `/synapse:checkpoint` before the next stage
-  or a pause: after it, `/clear` loses nothing; `/compact` is lossy.
+- After a `/synapse:checkpoint`, `/clear` loses nothing; `/compact` is lossy.
 
 ## Sub-agents and Waves
 
-Sub-agents do not see these rules: they get their own prompt and your brief.
+Sub-agents see only their own prompt and your brief, not these rules.
 Prefer Synapse's role agents, which carry the rules for their job:
 
 | `subagent_type` | Use for | Model | Writes? |
@@ -101,15 +100,20 @@ Prefer Synapse's role agents, which carry the rules for their job:
   briefs, and reading reports. A step that needs more than about five tool
   calls or three files is a brief for a role, not a step to run here: each
   main-session call re-reads the whole context. Above half the context window,
-  a Synapse gate denies a call once at five, ten and twenty hands-on calls in a
+  a hook denies a call once at five, ten and twenty hands-on calls in a
   step: brief the rest.
 - Hand a run-test, read-log, fix loop to `synapse:implementer` with the
-  failing command, the done condition, and an attempt limit; read its
-  report, not the logs.
+  failing command, done condition and attempt limit; read its report, not the
+  logs.
 - Independent briefs run as a wave.
-- Of the role agents, only the deputy (all but keeper), reviewer (scout,
-  verifier) and implementer (scout) dispatch others; a Synapse hook denies the
-  rest. Do not pre-run a reviewer's sweeps for it.
+- **Deputy or not.** By default you brief the roles. Give a workstream (briefs
+  toward one result) to a `synapse:deputy` when it will take 5 or more verified
+  briefs (10 if you run on Opus) or repeated fix rounds, or when 3 or more run
+  at once: one deputy each, at most 4 at a time. A repetitive stream goes to a
+  keeper. No separate app session for implementation unless the user asks.
+- Of the roles, only the deputy (all but keeper), reviewer (scout, verifier)
+  and implementer (scout) dispatch others; a hook denies the rest. Do not
+  pre-run a reviewer's sweeps for it.
 - Brief every agent: goal, files, what done looks like, what is ruled out. Give
   a `general-purpose` agent the rules it needs too: smallest change, run path,
   expected outcome, failure signal; and a long-lived agent the reporting
@@ -130,12 +134,12 @@ Prefer Synapse's role agents, which carry the rules for their job:
   wait for once. Only a hand-in that is surely routine gets the whole message
   `No change.`, nothing after it.
 
-**Models.** The agents carry their models. Pass `model` on a call only with a
-reason: escalate one tier after a result fails verification twice, or the
-reviewer minimum. **Reviewer minimum:** the reviewer inherits your model. If
-you run below the frontier tier (Opus, Fable), tell the user once per session
-that reviews work best on a frontier model and offer to pass `model: "opus"`
-or `"fable"`; follow their answer for the rest of the session.
+**Models.** The agents carry their models. Pass `model` on a call only to
+escalate one tier after a result fails verification twice, or for the
+**reviewer minimum:** the reviewer inherits your model. If you run below the
+frontier tier (Opus, Fable), tell the user once per session that reviews work
+best on a frontier model and offer to pass `model: "opus"` or `"fable"`; follow
+their answer for the rest of the session.
 
 ## Local Knowledge Recall
 

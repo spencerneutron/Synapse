@@ -5,6 +5,8 @@ import os
 import re
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT
 
@@ -287,6 +289,30 @@ class AgentTests(unittest.TestCase):
         # What the lead reads when `Replace me:` comes.
         self.assertIn("a routine step", fields["description"])
         self.assertIn("a question above the line does", fields["description"])
+
+    def test_when_to_use_a_deputy_is_the_same_everywhere(self):
+        import nudge
+        import paths
+        def flat(path):
+            return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, SYNAPSE_HOME=home):
+            s = paths.settings(cwd=Path(home))
+        fable, opus = s["nudge_deputy_after_fable"], s["nudge_deputy_after_opus"]
+        core, skill = flat("instructions/core.md"), flat("skills/plan-session/SKILL.md")
+        self.assertIn(f"when it will take {fable} or more verified briefs ({opus} if you run on Opus) or repeated "
+                      "fix rounds, or when 3 or more run at once", core)
+        self.assertIn("No separate app session for implementation unless the user asks", core)
+        self.assertIn("A repetitive stream goes to a keeper", core)
+        self.assertIn(f"| {fable} or more verified briefs ({opus} if you run on Opus), or repeated fix rounds |", skill)
+        self.assertIn(f"| Fewer than {fable} briefs ({opus} if you run on Opus) |", skill)
+        self.assertIn(f"{fable} or more verified briefs ({opus} for an Opus lead) or repeated fix rounds",
+                      frontmatter(AGENTS / "deputy.md")[0]["description"])
+        for doc in ("README.md", "docs/architecture.md"):
+            text = flat(doc)
+            self.assertIn(f"{fable} or more verified briefs ({opus} ", text, doc)
+            self.assertIn("app session", text, doc)
+        self.assertIn(f"after more than {fable} implementer briefs on Fable or {opus} on Opus", flat("README.md"))
+        self.assertIn("deputy", nudge.DEPUTY_LINE)
 
     def test_core_rules_keep_failures_and_questions_visible(self):
         core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())
