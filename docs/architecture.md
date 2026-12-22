@@ -89,13 +89,13 @@ it harvests finished agents' results from disk before anything is relaunched.
 | Skills | `/synapse:workflow-recovery` | Salvage results from an interrupted multi-agent run |
 | Skills | `/synapse:language-sweep` | Prose cleanup in strict ASD-STE100 or lite marketing-copy mode |
 | Skills | `/synapse:setup`, `/synapse:doctor` | Provision the Synapse home; health and conflict report that changes nothing but the launcher's `launcher-cache` |
-| Agents | `synapse:implementer`, `verifier`, `researcher`, `reviewer`, `scout`, `keeper`, `extractor` | Wave roles with their own models and tool limits (the keeper lives on between messages, see [Long-lived roles](#long-lived-roles); the extractor is dispatched by `/synapse:extract-session`, not by waves); each body carries the rules its job needs, because sub-agents do not receive the `SessionStart` rules |
+| Agents | `synapse:implementer`, `verifier`, `researcher`, `reviewer`, `scout`, `keeper`, `deputy`, `extractor` | Wave roles with their own models and tool limits (the keeper and the deputy live on between messages, see [Long-lived roles](#long-lived-roles); the extractor is dispatched by `/synapse:extract-session`, not by waves); each body carries the rules its job needs, because sub-agents do not receive the `SessionStart` rules |
 | Hooks | `emission_check.py` (Stop) | Blocks a non-compliant final message once; the reason names the violations and carries the contract's directive (from `emission_patterns.json`); allows the stop on `stop_hook_active` or any internal error, which it logs to stderr |
-| Hooks | `synapse gate --hook` (PreToolUse on Edit, Write, MultiEdit, NotebookEdit, Bash, PowerShell, and on Agent, Task; Stop) | Denies a hands-on call once per crossing at 5, 10 and 20 calls in a step when the context is at least `[gate] min_context` (0.5) of the window, naming the role to brief; the retry goes through and a dispatch, a person's prompt or a SessionStart (a compaction too) re-arms it; a hand-in (`prompts.is_machine`) does not, so between those a session that runs on hand-ins alone is denied at most three times. On Agent and Task, for a call made inside a `synapse:*` role agent, denies a dispatch outside the role's helpers (reviewer: scout, verifier; implementer: scout), a `model` on the call, and more than `[agents] max_helpers` helpers; a config that `paths.settings()` rejects denies helper dispatch; calls with no `agent_type` and non-Synapse calls pass untouched. On Stop, blocks once at 60% and once at 90% of the window to ask for `/synapse:checkpoint` when `## Resume` is stale, and once while a dispatched sub-agent is still running (re-armed the same way), unless the final message names the wait and the agent, or an earlier one did and this one does not start with a claim of finished work; while only a `synapse:keeper` runs, only such a claim, or one that something is merged, is held. A project's `.synapse.toml` may override `[gate]` and `[nudge]` |
+| Hooks | `synapse gate --hook` (PreToolUse on Edit, Write, MultiEdit, NotebookEdit, Bash, PowerShell, and on Agent, Task, SendMessage; Stop) | Denies a hands-on call once per crossing at 5, 10 and 20 calls in a step when the context is at least `[gate] min_context` (0.5) of the window, naming the role to brief; the retry goes through and a dispatch, a person's prompt or a SessionStart (a compaction too) re-arms it; a hand-in (`prompts.is_machine`) does not, so between those a session that runs on hand-ins alone is denied at most three times. On Agent and Task, for a call made inside a `synapse:*` role agent, denies a dispatch outside the role's helpers (reviewer: scout, verifier; implementer: scout; deputy: the five wave roles), a `model` on the call, and more than `[agents] max_helpers` helpers; a `synapse:deputy` only for a main session on Opus or above, with rules of its own (see [The deputy](#the-deputy)); a config that `paths.settings()` rejects denies helper dispatch; calls with no `agent_type` and non-Synapse calls pass untouched. On Stop, blocks once at 60% and once at 90% of the window to ask for `/synapse:checkpoint` when `## Resume` is stale, and once while a dispatched sub-agent is still running (re-armed the same way), unless the final message names the wait and the agent, or an earlier one did and this one does not start with a claim of finished work; while only a `synapse:keeper` runs, only such a claim, or one that something is merged, is held. A project's `.synapse.toml` may override `[gate]` and `[nudge]` |
 | Hooks | `synapse archive --auto --hook` (SessionEnd) | Failsafe for a session that ends without `/synapse:end-session`: copies the session's planning folder (`.claude-work/current/` or its effort's folder) into the store as it stands at exit, `/clear` and a `/resume` switch: no model call, about 60 ms inside Claude Code's shared 1.5 s SessionEnd budget; skips when nothing changed; `[extract] on_exit = true` then starts a detached headless extraction (off by default) |
 | Hooks | `synapse recall-hint` (UserPromptSubmit), `synapse pending --hook` and `synapse shared hook` (SessionStart) | Automatic recall hints, the extraction reminder, the count of notes automatic extraction wrote (`synapse extract review`), and the team sync (started in the background); all fail silently |
 | Hooks | `synapse compact-guide --hook` (PreCompact) | Tells the compaction summary what to keep and drop; defers to the user's `/compact` text; never blocks; fails silently |
-| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper`, at `[agents] keeper_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced. One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
+| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced. One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
 | CLI | `bin/synapse` → `lib/synapse/` | On the Bash PATH from any folder: `where`, `setup` (incl. `--autocompact`), `doctor`, `archive` (incl. `--auto --hook`), `recall`, `recall-check`, `recall-hint`, `pending`, `facts`, `compact-guide`, `nudge`, `gate`, `checkpoint`, `extract` (incl. `upgrade`, `supersede`, `check-candidates`, `review`), `vault`, `share` (`scrub`, `lint`, `add`), `shared` (`init`, `join`, `sync`, `status`, `retract`, `push`), `backfill`, `migrate`; `lib/py.sh` finds Python 3.11+ |
 | Resolver | `lib/synapse/paths.py` | The only code that decides locations: home, store, project, archive, DB, vault, the efforts folder and each session's effort binding |
 | Efforts | `lib/synapse/effort.py`, `effort_migrate.py` | `synapse effort`: one folder per effort under `.claude-work/efforts/<slug>/` with a CLI-written `effort.json` (status); a per-session binding file in `state/` so the hooks and `synapse archive` and `checkpoint` use the session's effort; `migrate` splits a large `current/PLAN.md`. The SessionStart nudge prints the index of open efforts, derived from the `effort.json` files |
@@ -119,7 +119,8 @@ list, or every store by default.
 ## Long-lived roles
 
 `synapse:keeper` owns one repetitive stream (a tracker, a running log, a merge
-queue) for as long as the session needs it. Every other role reports once and
+queue) for as long as the session needs it. `synapse:deputy` runs one workstream
+([below](#the-deputy)) with the same lifecycle. Every other role reports once and
 is done. The facts below were seen live on Claude Code 2.1.314;
 `tools/live-check-keeper.sh` repeats the check.
 
@@ -194,6 +195,86 @@ calls the work finished, or says that something is merged or landed, is still
 held once per user prompt or dispatch, also when an earlier one named the wait.
 That is a wording heuristic, like the rest of the gate. `SendMessage` does not count as a
 dispatch.
+
+### The deputy
+
+A large session drowns in detail when every worker's report, fix round and new
+brief goes through its context. `synapse:deputy` takes one workstream out of it:
+it briefs the wave roles, checks their results, runs the fix rounds, and tells the
+lead of milestones, deliverables and blockers only. The judgment sits in the deputy
+(Opus, fixed), the labor in its workers (Sonnet and Haiku, as in their files).
+What follows was seen live on Claude Code 2.1.314 and in the desktop app;
+`tools/live-check-deputy.sh` repeats the main path.
+
+**Nesting.** Claude Code allows three layers of sub-agents below the main session,
+which is what this needs: deputy, then implementer or reviewer, then scout or
+verifier. The third layer has no Agent tool, and none of Synapse's needs one there.
+With `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` the deputy has no workers; it then
+stops and says so instead of doing their work on Opus.
+
+**Waiting.** A sub-agent's own dispatches run in the foreground: several Agent calls
+in one message run in parallel, and the deputy goes on when all have returned. The
+lead is not woken meanwhile. The alternative is worse than noisy: with
+`run_in_background` in a headless or SDK session, the deputy's turn ends (a wake), and
+each worker's result then goes to the lead (a wake each) and never to the deputy. The
+hook refuses it. A worker resumed with `SendMessage` runs in the background too, and
+outside the dispatch count, so a deputy may message only `main`, and each fix round is
+a new worker with the failure in its brief. A message to `main` reaches the lead
+while the deputy works on, so a milestone does not stop the workstream. A workstream
+without milestones wakes the lead once.
+
+**Who may have one.** Only the main session, and only on Opus or above (Fable,
+Mythos). The lead still judges what a deputy brings back, and Synapse leaves that to
+a frontier model. The hook (`gate.py`, 5) decides at the dispatch:
+
+- It reads the model from the hook input, which carries it from Claude Code 2.1.345
+  on. Before that it waits for the transcript entry of this very tool call, which
+  Claude Code writes about 0.1 s after the hook starts. The newest entry before it is
+  no answer: on a first turn there is none, and after a `/model` switch it names the
+  old model.
+- Below Opus the reason suggests, once, to switch the session to Opus, and says to
+  brief the roles directly otherwise.
+- A model it cannot tell (an unknown name, no transcript, an error) is refused too.
+  Synapse's hooks otherwise let a call pass when they cannot decide. Here a wrong
+  refusal costs a retry or a wave without a deputy, and a wrong pass breaks the one
+  rule the hook exists for.
+- It looks a second time at each of the deputy's own dispatches, at the model of the
+  lead's newest answer. That stops one whose lead was switched down meanwhile: it
+  reports a blocker and can go on once the lead is back on Opus. It also stops one that
+  no Agent call started, such as a skill with `agent: synapse:deputy`. (A workflow script
+  can start one without the hook too, but its agents have no Agent tool, so it stops at
+  once.) Here an unknown model passes.
+- `model` on the dispatch may be only `opus`, so a Fable lead does not get a Fable
+  deputy. `isolation: "remote"` is refused: a deputy is a sub-agent, never a side
+  session.
+
+**The workers' models.** A deputy passes no `model`, with one exception: `opus` for an
+implementer whose task failed verification twice, or for a concrete reason known at the
+start. The hook wants that reason in the brief, on a line that starts with `Why Opus:`.
+
+**Limits.** One deputy may make `[agents] deputy_dispatches` (30) dispatches; at the limit
+the hook tells it to write its state file and ask to be replaced, so a loop reaches the
+lead. A task that fails twice on Sonnet and once on Opus is a blocker, not a fourth try.
+
+**Context cap.** `[agents] deputy_context`, 120,000 tokens. Two coordinators in earlier
+large sessions, general-purpose agents on Opus, grew by 20,000 to 34,000 tokens per
+dispatch, and in 8 of 10 waves their cache had expired while they waited, so the next
+request wrote the whole context again at 1.25 times the input price. A wave costs in
+proportion to the deputy's size, and a replacement costs a new start, its reading, and
+two turns of the lead. With those numbers the cost per wave is nearly flat from 80,000
+to 150,000 tokens and rises above that. Within the flat part, higher is better, because a
+new deputy lost what the state file does not say; 120,000 keeps it for some 5 to 11
+waves, and stays near the minimum also when waves are small.
+
+**Replacement and running workers.** At the cap no worker is running: the deputy sees the
+line only after its foreground calls have returned. It still lists each worker under
+`## Running` in the state file before it dispatches it, for the case that it dies in
+between. Stopping a deputy stops its workers with it, so none is left behind; the
+next deputy looks at the files of each worker listed there and has the rest
+finished, instead of starting the task again.
+
+**The wait gate.** A running deputy carries the session's own work, so it is not in
+`SIDE_ROLES`: the lead is asked once to name the wait, and may not call the work done.
 
 ---
 

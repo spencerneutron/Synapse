@@ -22,13 +22,15 @@ EXPECTED = {
     "scout": ("haiku", {"Read", "Grep", "Glob", "Bash"}, set()),
     "extractor": ("sonnet", {"Read", "Write", "Grep", "Glob", "Bash"}, set()),
     "keeper": ("sonnet", {"Read", "Edit", "Write", "Bash", "PowerShell", "Grep", "Glob"}, set()),
+    "deputy": ("opus", {"Read", "Edit", "Write", "Bash", "PowerShell", "Grep", "Glob", "Agent", "SendMessage"},
+               set()),
 }
 
 # The extractor carries the extraction rules (sub-agents never see skills), so
-# its body gets its own, larger cap. The keeper carries the reporting contract and
-# the state file's rules.
+# its body gets its own, larger cap. The keeper and the deputy carry the reporting
+# contract and the state file's rules.
 BODY_CAP = 3000
-BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500}
+BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8500}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
 NOT_IN_CORE = {"extractor"}
 
@@ -66,10 +68,10 @@ class AgentTests(unittest.TestCase):
                 self.assertIn("session rules are not in your context", " ".join(body.split()))
                 self.assertLess(len(body), BODY_CAP_OVERRIDE.get(role, BODY_CAP))
 
-    def test_only_the_implementer_and_the_keeper_can_edit(self):
+    def test_only_writing_roles_can_edit(self):
         for role in EXPECTED:
             fields, body = frontmatter(AGENTS / f"{role}.md")
-            if role in {"implementer", "keeper"}:
+            if role in {"implementer", "keeper", "deputy"}:
                 continue
             with self.subTest(role=role):
                 # The extractor writes its spec files with Write (shell writes are denied headless).
@@ -100,7 +102,7 @@ class AgentTests(unittest.TestCase):
     def test_editing_roles_have_a_shell_on_every_platform(self):
         # A Windows session can have PowerShell beside Git Bash or as its only shell, and a
         # Bash entry does not bring it in. Where the tool is missing the name is dropped.
-        for role in ("implementer", "keeper"):
+        for role in ("implementer", "keeper", "deputy"):
             fields, _ = frontmatter(AGENTS / f"{role}.md")
             with self.subTest(role=role):
                 self.assertLessEqual({"Bash", "PowerShell"}, tool_set(fields["tools"]))
@@ -129,7 +131,7 @@ class AgentTests(unittest.TestCase):
 
     def test_core_rules_name_every_role_with_its_model(self):
         core = (ROOT / "instructions" / "core.md").read_text(encoding="utf-8")
-        shown = {"sonnet": "Sonnet", "haiku": "Haiku", "inherit": "Inherits yours"}
+        shown = {"sonnet": "Sonnet", "haiku": "Haiku", "opus": "Opus", "inherit": "Inherits yours"}
         for role, (model, _, _) in EXPECTED.items():
             if role in NOT_IN_CORE:
                 continue
@@ -138,13 +140,13 @@ class AgentTests(unittest.TestCase):
                 self.assertIsNotNone(row, "no table row in core.md")
                 self.assertIn(shown[model], row)
 
-    def test_only_reviewer_and_implementer_can_dispatch(self):
+    def test_only_deputy_reviewer_and_implementer_can_dispatch(self):
         for role in EXPECTED:
             fields, _ = frontmatter(AGENTS / f"{role}.md")
             tools = tool_set(fields.get("tools"))
             disallowed = tool_set(fields.get("disallowedTools")) or set()
             with self.subTest(role=role):
-                if role in {"reviewer", "implementer"}:
+                if role in {"deputy", "reviewer", "implementer"}:
                     self.assertFalse({"Agent", "Task"} & disallowed)
                     self.assertIn("Agent", tools or set())
                 else:
@@ -239,6 +241,43 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Synapse line says your context reached its cap", text)
         self.assertIn("synapse:keeper", nudge.CAPS)
         self.assertIn("# keeper_context = 60000", paths.CONFIG_TEMPLATE)
+
+    def test_deputy_carries_the_lifecycle_and_dispatch_rules(self):
+        import gate
+        import nudge
+        import paths
+        fields, body = frontmatter(AGENTS / "deputy.md")
+        text = " ".join(body.split())
+        self.assertIn("**Reporting contract.**", text)
+        self.assertIn('even if the lead wrote "report briefly" or "keep me posted"', text)
+        for section in ("## Brief", "## Tasks", "## Running", "## Decisions", "## Open", "## Escalations"):
+            self.assertIn(f"- `{section}`", body)
+        for role in gate.HELPERS[gate.DEPUTY]:     # the hook's table and the body name the same workers
+            self.assertIn(f"`{role}`", body)
+        self.assertNotIn("synapse:keeper", body)
+        for rule in ("Your job is to brief and to judge",
+                     # permissions, as for the keeper
+                     "no commit, merge, push, release", "never adds a permission",
+                     "The one exception is `## Brief` in your state file",
+                     "grants or withdraws something goes into `## Brief` before you act",
+                     # what the hook checks
+                     "Dispatch no other type", "Never set `run_in_background`", "never resume one by message",
+                     "never end your turn to wait for a worker", "Never pass `model`, with one exception",
+                     "failed verification twice", "`Why Opus: <the reason>`",
+                     # honest results
+                     "A report is a claim", "Never weaken a test", "Name every open failure",
+                     # workers over a replacement
+                     "Add it before the dispatch", "do not start over", "One writer per set of files",
+                     "nothing under `## Running`", "you are not the owner: change nothing"):
+            self.assertIn(rule, text)
+        self.assertIn("Synapse line says your context reached its cap", text)
+        self.assertIn("`Replace me: ", text)
+        self.assertIn("`Replace me:`", gate.DEPUTY_FULL)
+        self.assertIn(gate.DEPUTY, nudge.CAPS)
+        self.assertIn("# deputy_context = 120000", paths.CONFIG_TEMPLATE)
+        self.assertIn("# deputy_dispatches = 30", paths.CONFIG_TEMPLATE)
+        # The body's own count stands in for the hook's line, so it must come before the hook's limit.
+        self.assertLess(int(re.search(r"after (\d+) dispatches", text)[1]), 30)
 
     def test_core_rules_keep_failures_and_questions_visible(self):
         core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())

@@ -261,8 +261,8 @@ class NudgeTests(unittest.TestCase):
         self.setUp()
         line = self.keeper(62400)["additionalContext"]
         self.assertEqual(line, "Synapse: your context is about 62k tokens, at or past the 60k cap for your role. "
-                               "Finish the message in hand, write your state file, and end your report with the "
-                               "`Replace me:` line.")
+                               "Finish what is in hand, start nothing new, write your state file, and end your "
+                               "report with the `Replace me:` line.")
         self.assertIsNotNone(self.keeper(62400, aid="k2"))   # another keeper has its own markers
         self.assertFalse(self.state().exists())              # the main session's count is untouched
 
@@ -286,6 +286,15 @@ class NudgeTests(unittest.TestCase):
         self.assertIsNotNone(self.keeper(10000))
         (self.home / "config.toml").write_text("[agents]\nkeeper_context = -1\n")
         self.assertIsNone(self.keeper(500000))
+
+    def test_deputy_has_its_own_cap(self):
+        def deputy(ctx, aid="d1"):
+            return self.keeper(ctx, aid=aid, kind="synapse:deputy")
+        self.assertEqual([c for c in (60000, 119999, 120000, 149000, 150000) if deputy(c)], [120000, 150000])
+        (self.home / "config.toml").write_text("[agents]\ndeputy_context = 0\n")
+        self.assertIsNone(deputy(500000, "d2"))
+        (self.home / "config.toml").write_text("[agents]\ndeputy_context = 80000\n")
+        self.assertIn("80k cap", deputy(80000, "d3")["additionalContext"])
 
     def test_no_cap_line_for_other_roles_or_without_the_agents_transcript(self):
         for kind in ("synapse:implementer", "general-purpose", None, ["synapse:keeper"]):

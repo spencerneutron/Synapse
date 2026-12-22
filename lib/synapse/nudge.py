@@ -55,9 +55,10 @@ long-lived role's context cap (8), in one process.
    the agent's own dispatch (Agent, Task) resets the count. Other sub-agents get
    no line. gate.py's spawn guard bounds what the reviewer may dispatch.
 8. Context cap of a long-lived role. An agent cannot see how large its own
-   context is. Inside a role listed in CAPS (synapse:keeper), after each matched
-   tool call, it reads the newest usage in that agent's own transcript; at the
-   cap ([agents] keeper_context, default 60000 tokens, 0 = off), and again at
+   context is. Inside a role listed in CAPS (synapse:keeper, synapse:deputy), after
+   each matched tool call, it reads the newest usage in that agent's own transcript; at the
+   cap ([agents] keeper_context, default 60000 tokens, or deputy_context, default
+   120000; 0 = off), and again at
    each further quarter of it (at least CAP_STEP), it adds one line telling the
    agent to write its state file and ask to be replaced; below the cap (after a
    compaction) the line is armed again. The transcript's place beside the session's
@@ -227,10 +228,10 @@ def helper_line(paths, sid: str, data: dict) -> str:
 
 
 # Roles that stay alive across many messages -> the setting that holds their context cap.
-CAPS = {"synapse:keeper": "agents_keeper_context"}
+CAPS = {"synapse:keeper": "agents_keeper_context", "synapse:deputy": "agents_deputy_context"}
 CAP_STEP = 5000   # tokens; a small cap must not draw a line on every call
-CAP_LINE = ("Synapse: your context is about {ctx} tokens, at or past the {cap} cap for your role. Finish the "
-            "message in hand, write your state file, and end your report with the `Replace me:` line.")
+CAP_LINE = ("Synapse: your context is about {ctx} tokens, at or past the {cap} cap for your role. Finish what is "
+            "in hand, start nothing new, write your state file, and end your report with the `Replace me:` line.")
 
 
 def agent_transcript(data: dict):

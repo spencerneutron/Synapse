@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-gate.py — hook gates for the main session (1-3) and a guard on the role agents' dispatches (4),
-where a reminder line was not enough.
+gate.py — hook gates for the main session (1-3), a guard on the role agents' dispatches (4) and
+one on who may have a synapse:deputy (5), where a reminder line was not enough.
 
-  synapse gate --hook   # PreToolUse (Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task), Stop
+  synapse gate --hook   # PreToolUse (Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task|
+                        # SendMessage), Stop
 
 1. Cost-aware deny (PreToolUse). When the hands-on count of the current step
    (the nudge's count: reset by a dispatch or a person's prompt) has reached
@@ -48,11 +49,12 @@ where a reminder line was not enough.
    count. A wording heuristic. [gate] wait_for_agents switches it.
 4. Spawn guard (PreToolUse on Agent, Task). A role sub-agent (agent_type starting
    synapse:) may dispatch only its helpers: synapse:reviewer a synapse:scout or
-   synapse:verifier, synapse:implementer a synapse:scout, any other role none.
+   synapse:verifier, synapse:implementer a synapse:scout, synapse:deputy any of the five wave
+   roles (see 5), any other role none.
    The dispatch is denied, with a reason for the sub-agent, when [agents]
    delegate is false, when the helper is not the role's, when it sets model, or
-   when the agent has already made [agents] max_helpers (default 6) allowed
-   dispatches (0 denies all). A call is governed by its agent_type alone: an
+   when the agent has already made [agents] max_helpers (default 6; a deputy:
+   deputy_dispatches, default 30) allowed dispatches (0 denies all). A call is governed by its agent_type alone: an
    agent_id that is missing or falsy (0, "") is still governed, keyed by a hash
    of repr(agent_id); a call with no agent_type (the main session) and other
    plugins' agents are never touched (a main thread started with `claude --agent
@@ -76,8 +78,32 @@ where a reminder line was not enough.
    cap holds under parallel dispatches (the count is an O_APPEND write); on
    Windows appends are not atomic, so a parallel wave can exceed the cap.
 
+5. Deputy guard (PreToolUse on Agent, Task, SendMessage). A synapse:deputy runs a workstream on
+   Opus for a lead that decides on Opus or Fable. Its dispatch is denied when a sub-agent
+   makes it, when it sets a model other than "opus" or isolation "remote", when the model that
+   made the call is below Opus, and when that model cannot be told. The last case is the one
+   place where this module fails closed for the main session: a wrong deny costs one
+   retry or a wave briefed without a deputy, a wrong allow breaks the rule. The model
+   is the hook input's `model` (Claude Code 2.1.345 and later), else the transcript entry
+   that holds this very tool call. That entry is written about 0.1 s after the hook starts
+   (seen live, 2.1.314), so the hook waits for it, up to MODEL_WAIT_S; the newest entry
+   before it is no answer, because after a /model switch it still names the old model.
+   Inside a deputy, a worker's dispatch is denied as in 4, and also when the lead's newest
+   answer came from a model below Opus. That covers a lead that was switched down
+   meanwhile and a deputy that no Agent call started (a skill with `agent: synapse:deputy`;
+   one that a workflow script starts has no Agent tool and stops by its own rule, seen
+   live); an unknown model passes here, since the first check has decided. It is
+   denied with run_in_background, because Claude Code can send such a worker's result to
+   the lead instead of the deputy. `model` is allowed only as "opus" for a
+   synapse:implementer whose brief has a "Why Opus:" line with the reason. A deputy's
+   SendMessage may go only to "main": a worker resumed by message runs in the background
+   and outside the dispatch count.
+   Known limits: a deputy already at work is not stopped by a switch, only its next
+   dispatch is; a skill or command that runs one turn of a lower session on Opus counts as Opus
+   for that turn; without a Python the hooks do not run at all.
+
 [gate] enabled, min_context, checkpoint and wait_for_agents switch gates 1-3; [agents]
-delegate and max_helpers switch 4. A project's .synapse.toml may override the [gate]
+delegate, max_helpers and deputy_dispatches switch 4 and 5. A project's .synapse.toml may override the [gate]
 keys; [agents] is read from the home config.toml only. paths.settings()
 validates its tables together, so an invalid [agents] value silences the hooks that
 need a setting to act (gates 1-3 among them), like any other value it rejects or a
@@ -85,21 +111,34 @@ config file that does not parse (doctor reports it). State sits next to
 context-<sid>.json: context-<sid>.gate.<n> (cleared with the count) and
 context-<sid>.ckpt.<level>, each claimed with O_EXCL so parallel hooks act once.
 Stdlib only. Gates 1-3 never raise: on any error they print nothing, which allows the
-call or the stop. The one exception is gate 4, which denies helper dispatch on an
-invalid config.
+call or the stop. The exceptions are gate 4, which denies helper dispatch on an
+invalid config, and gate 5, which denies a deputy on any error.
 """
 
 import json
 import os
 import re
 import sys
+import time
+import unicodedata
 from pathlib import Path
 
 SHELLS = {"Bash", "PowerShell"}
 DISPATCH = {"Agent", "Task"}
-# Who may dispatch whom: a role sub-agent's helpers (one level of nesting).
+DEPUTY = "synapse:deputy"
+# Who may dispatch whom: a role sub-agent's helpers. Claude Code allows three layers below the main
+# session: deputy, then implementer or reviewer, then scout or verifier.
 HELPERS = {"synapse:reviewer": ("synapse:scout", "synapse:verifier"),
-           "synapse:implementer": ("synapse:scout",)}
+           "synapse:implementer": ("synapse:scout",),
+           DEPUTY: ("synapse:implementer", "synapse:verifier", "synapse:reviewer",
+                    "synapse:researcher", "synapse:scout")}
+# The setting that holds a role's dispatch limit, where it is not max_helpers.
+LIMITS = {DEPUTY: "agents_deputy_dispatches"}
+# Model families by name: what a deputy's lead may run on, and what is below that.
+_FRONTIER = re.compile(r"(?<![a-z])(?:opus|fable|mythos)(?![a-z])", re.I)
+_BELOW = re.compile(r"(?<![a-z])(?:sonnet|haiku|instant)(?![a-z])", re.I)
+MODEL_WAIT_S = 3.0   # for the transcript entry of the call; the hook's own timeout is 10 s
+_WHY_OPUS = re.compile(r"^[\s>*_#-]*why opus\b[ \t*_:]*[^\s*_:][^\n]{14,}", re.I | re.M)
 # Roles beside the session's own work: while only these run, an ordinary message need not name the
 # wait, but one about merges, which can be a keeper's unfinished work, must (see 3).
 SIDE_ROLES = ("synapse:keeper",)
@@ -133,7 +172,7 @@ _HEADING = re.compile(r"(?:\s*#{1,6}[ \t][^\n]*\n)+")
 _SENTENCE = re.compile(r"[.!?][\"')\]*_\u201d\u2019]*\s+|\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)]|\|)[ \t])")
 # Who is awaited: a sub-agent, a role, or what it hands back ("review" not in its pull-request senses).
 _AGENT = re.compile(
-    r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?|extractors?|keepers?"
+    r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?|extractors?|keepers?|deput(?:y|ies)"
     r"|reports?|findings"
     r"|(?<!\byour\s)(?<!\bfor\s)(?<!\bawaiting\s)(?<!\bpending\s)(?<!\bcode\s)(?<!\bto\s)(?<!\bon\s)(?<!\ba\s)"
     r"(?<!\bPR\s)(?<!\bmy\s)review(?!\s+comments?))\b", re.I)
@@ -152,7 +191,7 @@ _HOLD = re.compile(
     re.I)
 # "I've started the reviewer. I'm waiting on its report.": the agent is named one sentence earlier.
 _ROLE = re.compile(r"\b(?:sub-?agents?|agents?|scouts?|implementers?|verifiers?|researchers?|reviewers?"
-                   r"|extractors?|keepers?)\b(?!['\u2019])", re.I)
+                   r"|extractors?|keepers?|deput(?:y|ies))\b(?!['\u2019])", re.I)
 _HOLD_ITS = re.compile(r"\b(?:waiting\s+(?:on|for)|awaiting)\s+(?:them\b|(?:its|their)\s+(?:[\w-]+\s+){0,2}"
                        r"(?:reports?|findings|results?|updates?|messages?|repl(?:y|ies))\b)", re.I)
 # git commit / git push / gh pr, after any leading `cd DIR &&` or `git add ... &&`
@@ -264,7 +303,16 @@ DELEGATE_OFF = ("Synapse: delegation is off in config ([agents] delegate = false
                 "Do the work yourself.")
 
 
-def _closed(paths, sid, aid):
+HELPERS_FULL = "Synapse: helper limit reached ({limit} dispatches). Finish the work yourself."
+DEPUTY_FULL = ("Synapse: dispatch limit reached ({limit} for one deputy). Start no more work: write your "
+               "state file and end your report with the `Replace me:` line.")
+
+
+def _full(kind, limit: int) -> str:
+    return (DEPUTY_FULL if kind == DEPUTY else HELPERS_FULL).format(limit=limit)
+
+
+def _closed(paths, sid, aid, kind=None):
     """(reason, count file, limit) when no helper dispatch can succeed now: the config is invalid,
     delegation is off, or the cap is spent (0 included). ("", file, limit) when one may; file is
     None without a usable session id (the count is skipped). Writes nothing."""
@@ -274,8 +322,8 @@ def _closed(paths, sid, aid):
         return CONFIG_INVALID, None, 0
     if not s["agents_delegate"]:
         return DELEGATE_OFF, None, 0
-    limit = s["agents_max_helpers"]
-    full = f"Synapse: helper limit reached ({limit} dispatches). Finish the work yourself."
+    limit = s[LIMITS.get(kind, "agents_max_helpers")]
+    full = _full(kind, limit)
     if limit == 0:
         return full, None, 0
     if sid is None:
@@ -304,9 +352,11 @@ def spawn_guard(paths, sid, data: dict) -> str:
     bad = ""
     if not isinstance(ti.get("subagent_type"), str) or ti["subagent_type"] not in allowed:
         bad = f"Synapse: {kind} may dispatch only {' and '.join(allowed)}. Do the rest yourself."
+    elif kind == DEPUTY:
+        bad = worker_fault(data, ti)
     elif ti.get("model"):
         bad = "Synapse: drop the model parameter; a helper runs on its own model."
-    reason, f, limit = _closed(paths, sid, aid)
+    reason, f, limit = _closed(paths, sid, aid, kind)
     if reason or bad:
         return _deny(reason or bad)
     if f is None:
@@ -316,14 +366,123 @@ def spawn_guard(paths, sid, data: dict) -> str:
     # sees a count above it. Not so on Windows (UCRT seeks then writes): a wave can exceed it.
     try:
         if nudge.bump(f) > limit:
-            return _deny(f"Synapse: helper limit reached ({limit} dispatches). Finish the work yourself.")
+            return _deny(_full(kind, limit))
         return ""
     except OSError:
         return ""
 
 
+def is_deputy(name) -> bool:
+    """Claude Code finds an agent whatever the case and the spaces around its name (seen live), so
+    the comparison drops everything but letters and digits."""
+    return isinstance(name, str) and "".join(
+        c for c in unicodedata.normalize("NFKC", name).casefold() if c.isalnum()) == "synapsedeputy"
+
+
+def tier(model) -> str:
+    """"frontier" (Opus and above), "below", or "" for a model name that tells neither."""
+    if not isinstance(model, str):
+        return ""
+    up, down = _FRONTIER.search(model), _BELOW.search(model)
+    return "" if bool(up) == bool(down) else "frontier" if up else "below"
+
+
+def caller_model(data: dict) -> str:
+    """The model that made this main-session call, or "" (see 5). The hook input's own field when it
+    names a known family, else the transcript entry with this call's id, once it is written."""
+    given = data.get("model")
+    if tier(given):
+        return given
+    import continuation
+    path, call, end = data.get("transcript_path"), data.get("tool_use_id"), time.monotonic() + MODEL_WAIT_S
+    while isinstance(path, str) and isinstance(call, str) and call:
+        model = continuation.model_of_call(path, call)
+        if model:
+            return model
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.1)
+    return given if isinstance(given, str) else ""
+
+
+ONLY_MAIN = ("Synapse: only the main session may dispatch a synapse:deputy. Report that the work needs one "
+             "instead.")
+DEPUTY_MODEL = "Synapse: a synapse:deputy runs on Opus. Drop the model parameter."
+DEPUTY_REMOTE = ("Synapse: a synapse:deputy is a sub-agent of this session, not a session of its own. Drop "
+                 "isolation \"remote\".")
+DEPUTY_OFF = ("Synapse: a synapse:deputy could dispatch nobody: the Synapse config is invalid, or [agents] "
+              "delegate is false or deputy_dispatches is 0. Brief the roles directly.")
+BRIEF_DIRECTLY = ("Brief synapse:implementer, synapse:verifier and the other roles directly, and tell the user "
+                  "once that a deputy becomes possible when they switch this session to Opus (/model opus).")
+LEAD_BELOW = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session runs on {model}. "
+              + BRIEF_DIRECTLY)
+LEAD_UNKNOWN = ("Synapse: a synapse:deputy needs an Opus or Fable lead, and this session's model could not be "
+                "told{model}. Try the same call once more. If it is refused again: " + BRIEF_DIRECTLY)
+
+
+def deputy_guard(paths, data: dict, ti: dict) -> str:
+    """Deny a dispatch of synapse:deputy that the main session does not make on Opus or above (see 5)."""
+    if data.get("agent_id"):
+        return _deny(ONLY_MAIN)
+    model = ti.get("model")
+    if model and not (isinstance(model, str) and model.strip().lower() == "opus"):
+        return _deny(DEPUTY_MODEL)
+    if ti.get("isolation") == "remote":
+        return _deny(DEPUTY_REMOTE)
+    lead = caller_model(data)
+    if tier(lead) != "frontier":
+        known = tier(lead) == "below"
+        name = lead if known else f" (it reads {lead[:60]!r})" if lead else ""
+        return _deny((LEAD_BELOW if known else LEAD_UNKNOWN).format(model=name))
+    return _deny(DEPUTY_OFF) if _closed(paths, None, None, DEPUTY)[0] else ""
+
+
+def worker_fault(data: dict, ti: dict) -> str:
+    """Why a deputy may not make this dispatch of one of its helpers, or ""."""
+    import continuation
+    lead = (continuation.last_usage(data.get("transcript_path")) or {}).get("model")
+    if tier(lead) == "below":
+        return (f"Synapse: the lead session now runs on {lead}, and a deputy works only for an Opus or Fable "
+                "lead. Do not do the workers' work yourself: write your state file and report this as a "
+                "blocker.")
+    if str(ti.get("run_in_background") or "").strip().lower() not in ("", "false"):
+        return ("Synapse: drop run_in_background; the result could go to the lead instead of you. Agent "
+                "calls in one message run in parallel, and you go on when all have returned.")
+    model = ti.get("model")
+    if not model:
+        return ""
+    if ti["subagent_type"] != "synapse:implementer" or not isinstance(model, str) \
+            or model.strip().lower() != "opus":
+        return ("Synapse: drop the model parameter; a worker runs on its own model. The one exception is "
+                "model \"opus\" for a synapse:implementer.")
+    if not (isinstance(ti.get("prompt"), str) and _WHY_OPUS.search(ti["prompt"])):
+        return ("Synapse: an implementer on Opus needs a line in its brief that starts with \"Why Opus:\" and "
+                "gives the concrete reason, such as the two failed verifications. Add it, or drop model.")
+    return ""
+
+
+def message_guard(data: dict) -> str:
+    """Deny a deputy's message to anyone but the lead (see 5)."""
+    ti = data.get("tool_input")
+    to = ti.get("to") if isinstance(ti, dict) else None
+    if data.get("agent_type") != DEPUTY or isinstance(to, str) and to.strip().lower() == "main":
+        return ""
+    return _deny("Synapse: a deputy messages only \"main\". Do not resume a worker by message: dispatch a new "
+                 "one with the failure and what was tried.")
+
+
 def pre_tool(paths, sid: str, data: dict) -> str:
+    if data.get("tool_name") == "SendMessage":
+        return message_guard(data)
     if data.get("tool_name") in DISPATCH:
+        ti = data.get("tool_input")
+        if isinstance(ti, dict) and is_deputy(ti.get("subagent_type")):
+            try:
+                out = deputy_guard(paths, data, ti)
+            except (SystemExit, Exception):
+                out = _deny(LEAD_UNKNOWN.format(model=""))
+            if out:
+                return out
         return spawn_guard(paths, sid, data)
     if sid is None:
         return ""
@@ -511,7 +670,7 @@ def handle(data: dict) -> str:
         sid = None
     import paths
     event = data.get("hook_event_name")
-    if event == "PreToolUse" and (sid or data.get("tool_name") in DISPATCH):
+    if event == "PreToolUse" and (sid or data.get("tool_name") in DISPATCH | {"SendMessage"}):
         return pre_tool(paths, sid, data)
     if sid is None:
         return ""
