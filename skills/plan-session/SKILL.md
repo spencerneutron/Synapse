@@ -111,6 +111,8 @@ Use this skill when:
    - log the result in `EXECUTION.md` under `## Progress log`
    - a step needing more than about five tool calls or three files is not
      `main`; give it a role and a brief
+   - a step that needs a browser or MCP tool, whatever its length, runs in
+     `main` or in a `general-purpose` agent: the roles have no such tools
    - if steps in `EXECUTION.md` carry no role, add one when you read it
 
 8. Update PLAN.md only when:

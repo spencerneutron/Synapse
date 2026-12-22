@@ -30,7 +30,8 @@ Synapse gives every session are in `instructions/`, not here.
   changes it too; `tests/test_py_launcher.py` checks that the two agree.
 - **Agents:** sub-agents never see `instructions/`; put the rules a role needs
   in its body. Allowlist tools with a Bash fallback for search (some Claude
-  Code builds ship no Grep/Glob). Plugin agents ignore `permissionMode`,
+  Code builds ship no Grep/Glob). The implementer also lists PowerShell: on
+  Windows a Bash entry does not bring it in. Plugin agents ignore `permissionMode`,
   `hooks`, and `mcpServers`. Only reviewer and implementer carry the Agent
   tool; `gate.py`'s `HELPERS` table is the single list of who may dispatch
   whom, and a new pair needs a row there, the role body, `core.md`, and

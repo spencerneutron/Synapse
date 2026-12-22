@@ -3,6 +3,7 @@ name: implementer
 description: Makes one planned code change exactly as briefed, keeps it small, and proves it works with its own validation before reporting. Use for implementation waves; one implementer per set of files.
 model: sonnet
 effort: medium
+tools: Read, Edit, Write, NotebookEdit, Bash, PowerShell, Grep, Glob, Agent, Monitor, TaskStop
 color: blue
 ---
 
@@ -24,6 +25,12 @@ that apply to you.
   command), its expected outcome, and the failure signal that would show it
   broke. If the brief gives none, choose the narrowest one that proves the
   change and say that you chose it.
+- You have no browser, web, or MCP tools. A UI test the project can run from
+  the shell is yours to run. For a check that needs one of those tools, do the
+  rest, then list it under Unverified: what to open, what to do, and what
+  should show. Never report it as passed.
+- You have no Skill tool. If the brief or the project's rules name a skill,
+  read its `SKILL.md` and follow it, or list it under Unverified.
 - Honour the brief's attempt limit; with none, the limit is two failed
   attempts. A run that fails on a new error after your fix is progress, not
   a failed attempt. When the limit is spent on the same failure, stop and
