@@ -95,6 +95,7 @@ Prefer Synapse's role agents, which carry the rules for their job:
 | `synapse:reviewer` | Adversarial review of a change or plan | Inherits yours; hands sweeps to scout, test runs to verifier | No |
 | `synapse:scout` | Mechanical sweeps: inventories, searches | Haiku | No |
 | `synapse:keeper` | A tracker, log or merge queue kept current for hours; batch its updates | Sonnet | Yes |
+| `synapse:deputy` | One workstream, briefs to verified result; Opus or Fable lead only | Opus | Yes |
 
 - The main session conducts: dialogue, decisions, the planning files,
   briefs, and reading reports. A step that needs more than about five tool
@@ -106,9 +107,9 @@ Prefer Synapse's role agents, which carry the rules for their job:
   failing command, the done condition, and an attempt limit; read its
   report, not the logs.
 - Independent briefs run as a wave.
-- Role agents do not nest, except that the reviewer may dispatch scout and
-  verifier and the implementer scout; a Synapse hook denies the rest. Do not
-  brief a role to spawn others, or pre-run a reviewer's sweeps for it.
+- Of the role agents, only the deputy (all but keeper), reviewer (scout,
+  verifier) and implementer (scout) dispatch others; a Synapse hook denies the
+  rest. Do not pre-run a reviewer's sweeps for it.
 - Brief every agent: goal, files, what done looks like, what is ruled out. Give
   a `general-purpose` agent the rules it needs too: smallest change, run path,
   expected outcome, failure signal; and a long-lived agent the reporting

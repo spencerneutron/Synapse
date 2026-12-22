@@ -29,13 +29,14 @@ Synapse gives every session are in `instructions/`, not here.
   Synapse home in bash to read `launcher-cache`. A change to `paths.home()`
   changes it too; `tests/test_py_launcher.py` checks that the two agree.
 - **Agents:** sub-agents never see `instructions/`; put the rules a role needs
-  in its body. Allowlist tools with a Bash fallback for search (some Claude
-  Code builds ship no Grep/Glob). The implementer also lists PowerShell: on
-  Windows a Bash entry does not bring it in. Plugin agents ignore `permissionMode`,
-  `hooks`, and `mcpServers`. Only reviewer and implementer carry the Agent
-  tool; `gate.py`'s `HELPERS` table is the single list of who may dispatch
-  whom, and a new pair needs a row there, the role body, `core.md`, and
-  `tests/test_agents.py`.
+  in its body. Allowlist tools with a Bash fallback for search (some Claude Code
+  builds ship no Grep/Glob). The implementer also lists PowerShell: on Windows a
+  Bash entry does not bring it in. Plugin agents ignore `permissionMode`,
+  `hooks`, and `mcpServers`. Only deputy, reviewer and implementer carry the
+  Agent tool, and Claude Code allows three layers below the main session, so
+  only the deputy may have helpers that have helpers; `gate.py`'s `HELPERS`
+  table is the single list of who may dispatch whom, and a new pair needs a row
+  there, the role body, `core.md`, and `tests/test_agents.py`.
 - **Long-lived roles** (`docs/architecture.md`, "Long-lived roles"): the body
   carries the reporting contract word for word, a state file and the
   `Replace me:` line. The context cap is a row in `nudge.py`'s `CAPS` and an
@@ -141,6 +142,13 @@ spawn guard against a live session (about $0.20 per run, capped at $1, measured 
 `tools/live-check-keeper.sh --yes` runs a keeper through batches, a repeat, a
 failing merge, its context cap and a replacement (about $0.50 per run, capped at
 $1.50; `--grade <folder>` re-grades a kept run for free).
+`tools/live-check-deputy.sh --yes` shows that a Sonnet lead is refused a deputy,
+and that after a switch to Opus a deputy runs two tasks and a fix round on
+Sonnet workers with one wake of the lead (about $1.10 per run, capped at $3;
+`--replace` lowers the cap so that replacements follow, about $1.60; `--grade
+<folder>` as above).
+Run it after a change to `gate.py`'s deputy guard, and on a new Claude Code
+release: the guard waits for the transcript entry of the call it judges.
 
 ## Usage report
 

@@ -4,6 +4,8 @@ continuation.py — context-size facts for the nudge hook (stdlib only, no I/O b
 
 Called from nudge.handle; it never prints and never raises on its own account.
   last_usage(path)         tail-read a transcript for the newest main-session usage entry
+  model_of_call(path, id)  the model that made one tool call (for the deputy guard in gate.py)
+  newest_model(path)       the model of the main session's newest answer (for the same guard)
   window_for(...)          the context window for a session and where it came from
                            (Claude Code's auto-compact point when its settings set one)
   context_nudge(...)       PostToolUse: one line at 60% and 90% of the context window
@@ -14,6 +16,7 @@ Called from nudge.handle; it never prints and never raises on its own account.
   resume_written(path)     when EXECUTION.md's ## Resume was last written
 """
 
+import itertools
 import json
 import os
 import re
@@ -24,6 +27,7 @@ from pathlib import Path
 CHUNK = 64 * 1024
 TAIL_CAP = 2 * 1024 * 1024
 MAX_FIRES = 3
+CALL_LINES = 200
 LOW, HIGH = 0.6, 0.9
 CHECKPOINT = ("A /synapse:checkpoint before the next stage or before stepping away "
               "keeps /clear free.")
@@ -66,6 +70,51 @@ def last_usage(transcript_path, sidechain=False):
     """Newest main-session assistant usage: {"context", "time", "ttl", "model"} or None.
     sidechain=True: the newest one of a sub-agent, from the sub-agent's own transcript."""
     return scan(transcript_path, sidechain=sidechain)[0]
+
+
+def model_of_call(transcript_path: str, call_id: str) -> str:
+    """The model of the main-session answer that holds the tool call call_id, or "" when its entry is
+    not written yet. Only the newest CALL_LINES lines are read: the call is being made now."""
+    try:
+        for line in itertools.islice(_tail_lines(transcript_path), CALL_LINES):
+            if call_id.encode() not in line or b'"assistant"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue   # the entry is being written
+            msg = e.get("message") if isinstance(e, dict) else None
+            if not isinstance(msg, dict) or e.get("type") != "assistant" or e.get("isSidechain") is True:
+                continue
+            if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") == call_id
+                   for b in msg.get("content") or []):
+                return msg["model"] if isinstance(msg.get("model"), str) else ""
+    except OSError:
+        pass
+    return ""
+
+
+def newest_model(transcript_path) -> str:
+    """The model of the newest main-session answer, or "" when the tail of the transcript holds none.
+    Unlike last_usage it reads on past a compaction, and past answers no model wrote (<synthetic>)."""
+    if not isinstance(transcript_path, str):
+        return ""
+    try:
+        for line in _tail_lines(transcript_path):
+            if b'"assistant"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            msg = e.get("message") if isinstance(e, dict) else None
+            if not isinstance(msg, dict) or e.get("type") != "assistant" or e.get("isSidechain") is True:
+                continue
+            if isinstance(msg.get("model"), str) and msg["model"] not in ("", "<synthetic>"):
+                return msg["model"]
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 def _prompt_line(e) -> bool:

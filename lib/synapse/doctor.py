@@ -499,7 +499,7 @@ POSTTOOLUSE_FIX = ("Synapse's nudge hook runs here too; another PostToolUse hook
                    "blocks (decision: block) or adds its own context on the same calls")
 
 PRETOOLUSE_FIX = ("Synapse's gate (synapse gate --hook) denies a hands-on call once per threshold above "
-                  "[gate] min_context, and denies a role agent's dispatch outside its helpers (matcher Agent|Task); "
+                  "[gate] min_context, and denies a role agent's dispatch outside its helpers (matcher Agent|Task|SendMessage); "
                   "a deny wins over another hook's allow. Another PreToolUse hook "
                   "only conflicts if it also denies or rewrites input on the same calls")
 
@@ -637,7 +637,8 @@ def check_subagent_models(rep: Report, project_dir: Path) -> None:
             pass
     if any(d == 1 for _, d in depths):   # only 1 is documented as "disables nesting"
         off = ("nested agents are off, so synapse:reviewer and synapse:implementer cannot hand "
-               "work to synapse:scout / synapse:verifier and do it themselves on their own model")
+               "work to synapse:scout / synapse:verifier and do it themselves on their own model, "
+               "and a synapse:deputy has no workers and stops")
         if all(d == 1 for _, d in depths):
             rep.add("info", "agent-models", "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1 is set in "
                     + ", ".join(w for w, _ in depths) + ": " + off,

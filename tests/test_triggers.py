@@ -66,7 +66,8 @@ class SettingsTests(unittest.TestCase):
                                             "gate_enabled": True, "gate_min_context": 0.5,
                                             "gate_checkpoint": True, "gate_wait_for_agents": True, "extract_accept": "auto", "extract_artifacts": True, "extract_on_exit": False,
                                             "agents_delegate": True, "agents_max_helpers": 6,
-                                            "agents_keeper_context": 60000,
+                                            "agents_keeper_context": 60000, "agents_deputy_context": 120000,
+                                            "agents_deputy_dispatches": 30,
                                             "archive_on_exit": True})
         (self.tmp / "config.toml").write_text(
             "[recall]\nauto = false\nmin_score = 0.8\nfacts = false\n[extract]\nremind = false\n")

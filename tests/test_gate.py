@@ -1,8 +1,10 @@
+import io
 import json
 import hashlib
 import multiprocessing
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta
@@ -19,6 +21,7 @@ import gate
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 REASON_5 = ("Synapse gate: 5 hands-on calls in this step at about 270k context (each call here "
             "costs about 27k base-equivalent). Brief the rest of this step to synapse:implementer "
@@ -361,9 +364,12 @@ class SpawnGuardTests(GateBase):
             self.assertEqual(sum(1 for o in outs if not o), 6, f"round {r}")
             self.assertEqual(sum(1 for o in outs if "helper limit reached" in o), workers - 6, f"round {r}")
 
-    def test_helpers_are_leaves_by_the_agent_files(self):
+    def test_helpers_by_the_agent_files(self):
         agents = ROOT / "agents"
-        self.assertFalse(set(gate.HELPERS) & {h for v in gate.HELPERS.values() for h in v})
+        # Claude Code allows three layers of sub-agents: only the deputy may have helpers with helpers.
+        leaves = {k: v for k, v in gate.HELPERS.items() if k != gate.DEPUTY}
+        self.assertFalse(set(gate.HELPERS) & {h for v in leaves.values() for h in v})
+        self.assertFalse({gate.DEPUTY, "synapse:keeper", "synapse:extractor"} & set(gate.HELPERS[gate.DEPUTY]))
 
         def can_dispatch(role):
             fields, _ = frontmatter(agents / f"{role}.md")
@@ -378,7 +384,7 @@ class SpawnGuardTests(GateBase):
             for h in helpers:
                 fields, _ = frontmatter(agents / f"{h.split(':')[1]}.md")
                 self.assertIsNotNone(tool_set(fields.get("tools")), h)
-                self.assertFalse(can_dispatch(h.split(":")[1]), h)
+                self.assertEqual(can_dispatch(h.split(":")[1]), h in gate.HELPERS, h)
         keys = {k.split(":")[1] for k in gate.HELPERS}
         for f in sorted(agents.glob("*.md")):
             if f.stem not in keys:
@@ -386,10 +392,294 @@ class SpawnGuardTests(GateBase):
 
     def test_hooks_json_registers_agent_matcher(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
-        agent = [h for h in hooks if h.get("matcher") == "Agent|Task"]
+        agent = [h for h in hooks if h.get("matcher") == "Agent|Task|SendMessage"]
         self.assertEqual(len(agent), 1)
         shell = [h for h in hooks if h.get("matcher", "").startswith("Edit|")][0]
         self.assertEqual(agent[0]["hooks"], shell["hooks"])
+
+
+class DeputyGuardTests(GateBase):
+    """Who may have a deputy, and what a deputy may do."""
+
+    def call_entry(self, model, call="toolu_9", sidechain=False):
+        return json.dumps({"type": "assistant", "isSidechain": sidechain, "message": {
+            "model": model, "usage": {"input_tokens": 9000},
+            "content": [{"type": "tool_use", "id": call, "name": "Agent", "input": {}}]}})
+
+    def dispatch(self, *lines, to="synapse:deputy", call="toolu_9", ti=None, wait="0.3", **extra):
+        """The main session's Agent call; lines: the transcript as it stands when the hook runs."""
+        write(self.tr, list(lines))
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent",
+              "transcript_path": str(self.tr), "tool_use_id": call, "cwd": str(self.proj),
+              "tool_input": {"prompt": "p", "subagent_type": to, **(ti or {})}, **extra}
+        return self.ask(ev)
+
+    def ask(self, ev):
+        """gate.handle in this process with a short wait; a reason, or None when the call may go on."""
+        with mock.patch.object(gate, "MODEL_WAIT_S", 0.3):
+            old = os.getcwd()
+            os.chdir(self.proj)
+            try:
+                with mock.patch.dict(os.environ, SYNAPSE_HOME=str(self.home)):
+                    out = gate.handle(ev)
+            finally:
+                os.chdir(old)
+        if not out:
+            return None
+        h = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(h["permissionDecision"], "deny")
+        self.assertTrue(h["permissionDecisionReason"].startswith("Synapse: "))
+        return h["permissionDecisionReason"]
+
+    def test_allowed_on_opus_and_above(self):
+        for model in ("claude-opus-5-6", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8[1m]",
+                      "us.anthropic.claude-opus-4-8-v1:0", "claude-3-opus-20240229", "claude-opus-4-8@20260101"):
+            with self.subTest(model=model):
+                self.assertIsNone(self.dispatch(self.call_entry(model)))
+
+    def test_refused_below_opus_with_the_suggestion(self):
+        for model in ("claude-sonnet-5-6", "claude-haiku-5-5", "us.anthropic.claude-sonnet-4-5-v1:0",
+                      "claude-3-5-sonnet-20241022", "claude-instant-1.2"):
+            with self.subTest(model=model):
+                reason = self.dispatch(self.call_entry(model))
+                self.assertIn(f"runs on {model}.", reason)
+                self.assertIn("switch this session to Opus", reason)
+                self.assertIn("Brief synapse:implementer", reason)
+
+    def test_the_model_is_that_of_this_very_call(self):
+        # Seen live: at the hook's start the transcript ends with the turn before a /model switch.
+        old, new = self.call_entry("claude-opus-5-6", "toolu_1"), self.call_entry("claude-sonnet-5-6")
+        self.assertIn("runs on claude-sonnet-5-6", self.dispatch(old, new))
+        self.assertIsNone(self.dispatch(self.call_entry("claude-sonnet-5-6", "toolu_1"),
+                                        self.call_entry("claude-opus-5-6")))
+        self.assertIn("could not be told", self.dispatch(old))                    # the old one is no answer
+        self.assertIn("could not be told", self.dispatch(self.call_entry("claude-opus-5-6", sidechain=True)))
+
+    def test_waits_for_the_entry_of_the_call(self):
+        def late():
+            time.sleep(0.1)
+            with open(self.tr, "a", encoding="utf-8") as f:
+                whole = self.call_entry("claude-opus-5-6") + "\n"
+                f.write(whole[:60]); f.flush()          # half a line first: not an answer yet
+                time.sleep(0.05)
+                f.write(whole[60:])
+        write(self.tr, [self.call_entry("claude-sonnet-5-6", "toolu_1")])
+        t = threading.Thread(target=late)
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu_9",
+              "transcript_path": str(self.tr), "cwd": str(self.proj),
+              "tool_input": {"prompt": "p", "subagent_type": "synapse:deputy"}}
+        with mock.patch.object(gate, "MODEL_WAIT_S", 5):
+            t.start()
+            out = gate.handle(ev)
+        t.join()
+        self.assertEqual(out, "")
+
+    def test_finds_the_call_behind_later_entries(self):
+        later = [json.dumps({"type": "progress", "n": n}) for n in range(150)]
+        self.assertIsNone(self.dispatch(self.call_entry("claude-sonnet-5-6", "toolu_1"),
+                                        self.call_entry("claude-opus-5-6"), *later))
+
+    def test_the_wait_ends_well_before_the_hooks_timeout(self):
+        # A hook that Claude Code stops at its timeout lets the call pass.
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        limit = [h["timeout"] for m in hooks if "Agent" in m["matcher"].split("|") for h in m["hooks"]]
+        self.assertEqual(len(limit), 1)
+        self.assertTrue(1 <= gate.MODEL_WAIT_S <= limit[0] / 2, (gate.MODEL_WAIT_S, limit))
+
+    def test_an_unknown_model_is_refused(self):
+        for model in ("gpt-4o", "", None, 5, "opusplan", "claude-sonnet-or-opus", "<synthetic>"):
+            with self.subTest(model=model):
+                reason = self.dispatch(self.call_entry(model))
+                self.assertIn("could not be told", reason)
+                self.assertIn("once more", reason)
+        self.assertIn("could not be told", self.dispatch())
+        self.assertIn("could not be told", self.dispatch(self.call_entry("claude-opus-5-6"), call=None))
+        for path in (None, 7, str(self.dir / "none.jsonl")):
+            self.assertIn("could not be told", self.dispatch(self.call_entry("claude-opus-5-6"),
+                                                             transcript_path=path))
+
+    def test_the_hook_inputs_model_comes_first(self):     # Claude Code 2.1.345 and later
+        self.assertIsNone(self.dispatch(self.call_entry("claude-sonnet-5-6"), model="claude-opus-5-6"))
+        self.assertIn("runs on claude-sonnet-5-6",
+                      self.dispatch(self.call_entry("claude-opus-5-6"), model="claude-sonnet-5-6"))
+        self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6"), model="opusplan"))   # tells neither
+
+    def test_any_spelling_claude_code_resolves(self):
+        sonnet = self.call_entry("claude-sonnet-5-6")
+        for name in ("Synapse:Deputy", " synapse:deputy", "synapse:deputy\n", "SYNAPSE:DEPUTY",
+                     "\uff53ynapse:deputy", "synapse:\u200bdeputy"):
+            with self.subTest(name=name):
+                self.assertIn("this session runs on claude-sonnet-5-6", self.dispatch(sonnet, to=name))
+        for name in ("deputy", "other:deputy", "synapse:reviewer", "general-purpose", None, 3):
+            with self.subTest(name=name):
+                self.assertIsNone(self.dispatch(sonnet, to=name))
+
+    def test_only_the_main_session_dispatches_one(self):
+        opus = self.call_entry("claude-opus-5-6")
+        for kind in ("general-purpose", "synapse:deputy", "synapse:implementer", "fork", None):
+            with self.subTest(kind=kind):
+                self.assertIn("only the main session", self.dispatch(opus, agent_id="a1", agent_type=kind))
+        self.assertIsNone(self.dispatch(opus, agent_type="my-agent"))   # claude --agent my-agent is a main session
+        self.assertIn("dispatch only", self.dispatch(opus, agent_type="synapse:deputy"))
+
+    def test_the_deputy_stays_on_opus_and_in_this_session(self):
+        fable = self.call_entry("claude-fable-5-2")
+        for model in ("fable", "sonnet", "haiku", "claude-fable-5-2", 5):
+            with self.subTest(model=model):
+                self.assertIn("runs on Opus", self.dispatch(fable, ti={"model": model}))
+        self.assertIsNone(self.dispatch(fable, ti={"model": "opus"}))
+        for value in ("remote", "worktree", True):
+            self.assertIn("Drop the isolation", self.dispatch(fable, ti={"isolation": value}))
+        self.assertIsNone(self.dispatch(fable, ti={"isolation": None}))
+
+    def test_no_deputy_that_could_dispatch_nobody(self):
+        for cfg in ("[agents]\ndelegate = false\n", "[agents]\ndeputy_dispatches = 0\n",
+                    "[agents]\ndeputy_context = -1\n", "[agents\n"):
+            with self.subTest(cfg=cfg):
+                self.config(cfg)
+                self.assertIn("could dispatch nobody", self.dispatch(self.call_entry("claude-opus-5-6")))
+        self.config("[agents]\nmax_helpers = 0\n")
+        self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6")))
+
+    def test_an_error_refuses_the_deputy_and_nothing_else(self):
+        with mock.patch.object(gate, "caller_model", side_effect=RuntimeError):
+            self.assertIn("could not be told", self.dispatch(self.call_entry("claude-opus-5-6")))
+            self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6"), to="synapse:reviewer"))
+
+    def test_through_the_real_hook_command(self):
+        write(self.tr, [self.call_entry("claude-sonnet-5-6")])
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu_9",
+              "transcript_path": str(self.tr), "tool_input": {"subagent_type": "synapse:deputy", "prompt": "p"}}
+        r = run_gate(ev, self.home, cwd=self.dir)
+        self.assertIn("switch this session to Opus", r.stdout.decode())
+        r = run_gate(dict(ev, session_id=None), self.home, cwd=self.dir)
+        self.assertIn("switch this session to Opus", r.stdout.decode())
+        r = run_gate({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "SendMessage",
+                      "agent_id": "d1", "agent_type": "synapse:deputy", "tool_input": {"to": "a7"}},
+                     self.home, cwd=self.dir)
+        self.assertIn("messages only", r.stdout.decode())
+
+    def test_a_folder_it_cannot_enter_does_not_let_a_deputy_pass(self):
+        write(self.tr, [self.call_entry("claude-sonnet-5-6")])
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu_9",
+              "transcript_path": str(self.tr), "cwd": str(self.proj),
+              "tool_input": {"subagent_type": "synapse:deputy", "prompt": "p"}}
+        out = io.StringIO()
+        with mock.patch.object(gate.os, "chdir", side_effect=PermissionError), \
+                mock.patch.object(gate.sys, "stdin", mock.Mock(buffer=io.BytesIO(json.dumps(ev).encode()))), \
+                mock.patch.object(gate.sys, "stdout", out), mock.patch.dict(os.environ, SYNAPSE_HOME=str(self.home)):
+            gate.main(["--hook"])
+        self.assertIn("this session runs on claude-sonnet-5-6", out.getvalue())
+
+    # --- inside a deputy
+
+    def worker(self, to="synapse:implementer", lead="claude-fable-5-2", aid="d1", prompt="p", lines=None, **ti):
+        lines = [self.call_entry(lead, "toolu_1")] if lines is None else lines
+        return self.dispatch(*lines, to=to, call="toolu_2", agent_id=aid,
+                             agent_type="synapse:deputy", model="claude-opus-5-6", ti={"prompt": prompt, **ti})
+
+    def test_a_deputys_workers(self):
+        for to in ("implementer", "verifier", "reviewer", "researcher", "scout"):
+            self.assertIsNone(self.worker(f"synapse:{to}"), to)
+        for to in ("synapse:keeper", "synapse:extractor", "general-purpose", "Explore", None):
+            self.assertIn("may dispatch only", self.worker(to), to)
+            self.assertNotIn("yourself", self.worker(to), to)
+        self.assertIn("only the main session", self.worker("synapse:deputy"))
+
+    def test_opus_only_for_an_implementer_with_a_reason(self):
+        why = "Goal: fix the parser.\nWhy Opus: failed verification twice on the nested quotes case.\n"
+        self.assertIsNone(self.worker(model="opus", prompt=why))
+        self.assertIsNone(self.worker(model="opus", prompt="**Why Opus:** the lock order spans three modules"))
+        self.assertIsNone(self.worker(model="opus", prompt="6. `Why Opus:` the lock order spans three modules"))
+        for prompt in ("p", "Why Opus:", "Why Opus: hard", "Why Opus:\nGoal: fix the parser in lib", 7,
+                       "Why Opus: <the reason goes here>", "Why Opus is a good choice for this one"):
+            self.assertIn("Why Opus:", self.worker(model="opus", prompt=prompt), prompt)
+        self.assertIsNone(self.worker(model="opus", prompt="+ Why Opus: <T> generics failed verification twice"))
+        t = time.monotonic()                      # a long prompt must not run into the hook's timeout
+        self.assertIn("Why Opus:", self.worker(model="opus", prompt="1234567890. - 42\n" * 20000))
+        self.assertLess(time.monotonic() - t, 2)
+        for model in ("fable", "sonnet", "claude-opus-5-6", "best", ["opus"]):
+            self.assertIn("drop the model parameter", self.worker(model=model, prompt=why), model)
+        for to in ("reviewer", "verifier", "researcher", "scout"):
+            self.assertIn("drop the model parameter", self.worker(f"synapse:{to}", model="opus", prompt=why), to)
+
+    def test_workers_run_in_the_foreground(self):
+        for value in (True, "true", 1):
+            self.assertIn("set run_in_background to false", self.worker(run_in_background=value), value)
+        for value in (False, "false", None, ""):
+            self.assertIsNone(self.worker(run_in_background=value), value)
+
+    def test_workers_stay_on_this_machine(self):
+        self.assertIn("runs on this machine", self.worker(isolation="remote"))
+        self.assertIsNone(self.worker(isolation="worktree"))
+
+    def test_a_deputy_without_dispatches_reports_a_blocker(self):
+        for cfg, why in (("[agents]\ndelegate = false\n", "delegation is off"), ("[agents\n", "config is invalid")):
+            self.config(cfg)
+            reason = self.worker()
+            self.assertIn(why, reason)
+            self.assertIn("report this as a blocker", reason)
+            self.assertNotIn("Do the work yourself", reason)
+            self.assertIn("Do the work yourself", self.dispatch(to="synapse:scout", agent_id="r1",
+                                                                agent_type="synapse:reviewer"))
+
+    def test_a_lead_switched_below_opus_stops_the_dispatches(self):
+        # Also what stops a deputy that no Agent call started (a skill with agent: synapse:deputy).
+        reason = self.worker(lead="claude-sonnet-5-6")
+        self.assertIn("lead session now runs on claude-sonnet-5-6", reason)
+        self.assertIn("blocker", reason)
+        self.assertFalse(list((self.home / "state").glob("nudge-s1.helpers-*")))
+
+    def test_a_lead_that_cannot_be_told(self):
+        """Allowed only when a deputy was allowed in this session: a skill can start one without that check."""
+        opus, sonnet = self.call_entry("claude-opus-5-6", "toolu_1"), self.call_entry("claude-sonnet-5-6", "toolu_1")
+        compact = json.dumps({"type": "system", "subtype": "compact_boundary"})
+        told = ((None, [opus, compact]), (None, [opus, self.call_entry("<synthetic>", "toolu_1")]),
+                ("now runs on claude-sonnet-5-6", [opus, sonnet, compact]))
+        unknown = ([], [self.call_entry("<synthetic>", "toolu_1")], [self.call_entry("gateway-model", "toolu_1")],
+                   [self.call_entry(None, "toolu_1")], [self.call_entry("claude-opus-5-6", "toolu_1", sidechain=True)])
+        for lines in unknown:
+            reason = self.worker(lines=lines)
+            self.assertIn("could not be told", reason)
+            self.assertIn("report this as a blocker", reason)
+        self.assertIn("could not be told", self.dispatch(self.call_entry("gateway-model")))   # refused: no marker
+        self.assertIn("could not be told", self.worker(lines=[]))
+        with mock.patch("continuation.newest_model", side_effect=RecursionError):
+            self.assertIn("could not be told", self.worker())
+        self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6")))                  # allowed: marker
+        mark = self.home / "state" / "context-s1.deputy"
+        os.utime(mark, (1, 1))
+        self.assertIsNone(self.dispatch(self.call_entry("claude-opus-5-6")))
+        self.assertGreater(mark.stat().st_mtime, 1)          # a new deputy keeps it from being pruned
+        for lines in unknown:
+            self.assertIsNone(self.worker(lines=lines), lines)
+        for want, lines in told:
+            reason = self.worker(lines=lines)
+            self.assertIsNone(reason) if want is None else self.assertIn(want, reason)
+
+    def test_dispatch_limit_of_a_deputy(self):
+        for n in range(30):
+            self.assertIsNone(self.worker(), n)
+        reason = self.worker()
+        self.assertIn("dispatch limit reached (30", reason)
+        self.assertIn("`Replace me:`", reason)
+        self.assertIsNone(self.worker(aid="d2"))          # its replacement
+        self.config("[agents]\ndeputy_dispatches = 2\nmax_helpers = 9\n")
+        self.assertEqual([self.worker(aid="d3") is None for _ in range(3)], [True, True, False])
+        self.config("[agents]\ndeputy_dispatches = 0\n")      # no replacement could go on either
+        reason = self.worker(aid="d4")
+        self.assertIn("report this as a blocker", reason)
+        self.assertNotIn("Replace me", reason)
+
+    def test_a_deputy_messages_only_the_lead(self):
+        def send(to, kind="synapse:deputy"):
+            return self.ask({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "SendMessage",
+                             "agent_id": "d1", "agent_type": kind, "tool_input": {"to": to, "message": "m"}})
+        self.assertIsNone(send("main"))
+        for to in ("a1b2", "synapse:keeper", None, ["main"]):
+            self.assertIn("messages only", send(to))
+        for kind in ("general-purpose", "synapse:keeper", None):
+            self.assertIsNone(send("a1b2", kind))
 
 
 class PreToolTests(GateBase):
@@ -747,6 +1037,14 @@ class WaitTests(GateBase):
         self.assertTrue(list((self.home / "state").glob("*.gate.named")))
         self.assertIsNone(self.stop([self.KEEPER], last_assistant_message="The table has 5 rows."))
 
+    def test_a_running_deputy_carries_the_sessions_work(self):
+        deputy = dict(self.KEEPER, id="d1", agent_type="synapse:deputy")
+        self.assertIsNotNone(self.stop([deputy], last_assistant_message="The table has 5 rows."))
+        self.assertIsNone(self.stop([deputy], last_assistant_message="Waiting on the deputies."))
+        self.assertIsNone(self.stop([deputy], last_assistant_message="No change."))
+        self.nudge("UserPromptSubmit", ctx=10000)
+        self.assertIsNotNone(self.stop([deputy], last_assistant_message="Done: the parser works."))
+
     def test_a_keeper_beside_another_agent_changes_nothing(self):
         self.assertIsNotNone(self.stop([self.KEEPER] + RUNNING, last_assistant_message="The table has 5 rows."))
 
@@ -759,7 +1057,7 @@ class WaitTests(GateBase):
                                        last_assistant_message="The table has 5 rows."))
 
     ROLES = ("agent", "sub-agent", "subagent", "scout", "implementer", "verifier", "researcher", "reviewer",
-             "extractor", "keeper")
+             "extractor", "keeper", "deputy")
     PASS = [
         "Waiting on the scout's file list before I touch the parser.",
         "The verifier is still running; its report comes next.",
