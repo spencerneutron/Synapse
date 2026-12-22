@@ -95,24 +95,27 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual([t for t in tools if t.startswith("mcp__")], [])
 
     def test_implementer_has_a_shell_on_every_platform(self):
-        # Windows: PowerShell is on by default beside Git Bash, and the only shell without it;
-        # a Bash entry does not bring it in. Elsewhere the unknown name is dropped.
+        # A Windows session can have PowerShell beside Git Bash or as its only shell, and a
+        # Bash entry does not bring it in. Where the tool is missing the name is dropped.
         fields, _ = frontmatter(AGENTS / "implementer.md")
         self.assertLessEqual({"Bash", "PowerShell"}, tool_set(fields["tools"]))
 
     def test_implementer_can_edit_every_file_type(self):
-        # Edit refuses .ipynb files, and no other role may write.
+        # Edit refuses .ipynb files, and no other role may edit.
         fields, _ = frontmatter(AGENTS / "implementer.md")
         self.assertLessEqual(WRITE_TOOLS, tool_set(fields["tools"]))
 
     def test_browser_and_mcp_checks_have_an_owner(self):
+        # Key terms only, so the wording stays free to change.
+        def bullets(text):
+            return [" ".join(b.split()) for b in text.split("\n- ")]
         _, body = frontmatter(AGENTS / "implementer.md")
-        text = " ".join(body.split())
-        self.assertIn("You have no browser, web, or MCP tools.", text)
-        self.assertIn("list it under Unverified", text)
-        core = " ".join((ROOT / "instructions" / "core.md").read_text(encoding="utf-8").split())
-        self.assertIn("Role agents have no browser or MCP tools. Run UI and MCP checks here, "
-                      "or brief a `general-purpose` agent.", core)
+        self.assertTrue([b for b in bullets(body) if "browser" in b and "MCP" in b and "Unverified" in b])
+        for path in ("instructions/core.md", "skills/plan-session/SKILL.md"):
+            text = (ROOT / path).read_text(encoding="utf-8").replace("\n   - ", "\n- ")
+            with self.subTest(path=path):
+                self.assertTrue([b for b in bullets(text)
+                                 if "browser" in b and "MCP" in b and "general-purpose" in b])
 
     def test_plugin_ignored_fields_are_not_relied_on(self):
         for path in AGENTS.glob("*.md"):

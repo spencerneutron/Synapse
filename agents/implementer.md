@@ -29,6 +29,8 @@ that apply to you.
   the shell is yours to run. For a check that needs one of those tools, do the
   rest, then list it under Unverified: what to open, what to do, and what
   should show. Never report it as passed.
+- You have no Skill tool. If the brief or the project's rules name a skill,
+  read its `SKILL.md` and follow it, or list it under Unverified.
 - Honour the brief's attempt limit; with none, the limit is two failed
   attempts. A run that fails on a new error after your fix is progress, not
   a failed attempt. When the limit is spent on the same failure, stop and
