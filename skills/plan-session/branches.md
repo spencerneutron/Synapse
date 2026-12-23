@@ -13,6 +13,13 @@ its own.
   move to another effort, or when the effort is `waiting` and the wait is
   over (also for the session's own effort); otherwise not for the effort the
   session is already on.
+- The effort is listed under another checkout: run
+  `synapse effort take <slug>` (`--from <checkout name>` names the source).
+  Never link, copy by hand, or write to `.claude-work` in another checkout.
+  Before this worktree is deleted, run `synapse effort return`. If `done` or
+  `cancel` refuses because the other checkout has changes of its own or has the
+  effort in use, follow its message. If `take` is
+  missing, the plugin is older: tell the user.
 - No effort fits: propose a slug (lower case, `a-z`, `0-9`, `-`) and run
   `synapse effort start <slug> --title "..."`. It creates PLAN.md and
   EXECUTION.md from the templates; fill them in.

@@ -13,7 +13,8 @@ then puts the stamp line right after the "## Resume"
 heading in EXECUTION.md, replacing an earlier stamp inside that section only.
 Every other byte is kept, line endings included. The write is atomic. If the
 file or the heading is missing, it says so on stderr, exits 1, and writes
-nothing. Stdlib only.
+nothing. An effort taken from another checkout (`synapse effort take`) is then
+synced back to it; a sync conflict exits 1. Stdlib only.
 """
 
 import os
@@ -139,7 +140,24 @@ def main(argv: list[str]) -> int:
     if unbound:
         print(f"note: this session is on no effort; stamped .claude-work/current/EXECUTION.md "
               f"(open efforts: {', '.join(efforts)})")
+    if root and folder.parent == paths.efforts_dir(root):
+        return sync_taken(root, folder.name)
     return 0
+
+
+def sync_taken(root, slug: str) -> int:
+    """Sync a taken copy back to its checkout and say what happened."""
+    try:
+        import effort_take
+        out = effort_take.sync(root, slug)
+        if out["state"] == "ordinary":
+            return 0
+        conflict = out["state"] == "conflict"
+        print("\n".join(effort_take.report(out)), file=sys.stderr if conflict else sys.stdout)
+        return 1 if conflict else 0
+    except Exception as e:
+        print(f"error: stamped, but the sync to the other checkout failed: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -65,6 +65,15 @@ synapse effort migrate            # propose a split of an existing large PLAN.md
 
 New planning in a project with no planning files starts an effort folder, and a session in a project with exactly one open effort and no planning files in `current/` is put on it at start. A project that already has `.claude-work/current/` files works as before and is not moved. `done` and `cancel` run only on your word. Design: [docs/design/effort-folders.md](docs/design/effort-folders.md).
 
+**Other checkouts.** Each checkout (the main one and every git worktree) has its own `.claude-work/`. To work on an effort that another checkout holds, take a copy:
+
+```
+synapse effort take <slug> [--from <checkout name>]
+synapse effort return [<slug>]
+```
+
+A checkout with no `.claude-work` is told at session start which efforts the others hold. `take` copies the open effort here, marks the source as in use here and binds the session. `return` brings the changes back, clears the mark and retires the local copy. Changes are also synced back at `synapse checkpoint --stamp` and at session end. A file deleted in the copy stays in the source, and the sync names it. `done` or `cancel` on a taken copy closes the source too; it refuses when the source has file changes of its own (run `return`, then close it there). In the source, both refuse while the copy is open elsewhere. Two limits: when a file changed on both sides, nothing is written and the files are listed, for you to settle; and the planning files are git-ignored, so deleting a worktree before the return loses whatever was not synced. Do not link one checkout's `.claude-work` into another: in auto mode Claude Code prompts for every write through the link, and `synapse doctor` warns about it.
+
 ## What runs without you
 
 | Hook | What it does |

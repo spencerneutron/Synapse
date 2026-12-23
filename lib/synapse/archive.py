@@ -29,7 +29,8 @@ session's archive ID until that ID is extracted. Off with [archive] on_exit =
 false or SYNAPSE_DETACHED. A session bound to an effort archives that effort's
 folder, with its own state file, an ID ending in -<slug>, and a "same as the
 newest archive" check against that effort's newest archive only. On /clear
-(reason "clear") a bound session first writes its effort handoff. Fails open: any error exits 0 with no output.
+(reason "clear") a bound session first writes its effort handoff. A bound effort
+taken from another checkout is then synced back to it, archive or not. Fails open: any error exits 0 with no output.
 """
 
 import argparse
@@ -184,6 +185,12 @@ def auto_archive(event: dict) -> None:
         try:   # first: all SessionEnd hooks share 1.5 s, and the returns below skip it
             import effort
             effort.handoff_write(root, slug, real_sid)
+        except Exception:
+            pass
+    if slug:   # an effort taken from another checkout: hand the changes back, archive or not
+        try:
+            import effort_take
+            effort_take.sync_quiet(root, slug)
         except Exception:
             pass
     os.chdir(cwd)   # a project's .synapse.toml applies

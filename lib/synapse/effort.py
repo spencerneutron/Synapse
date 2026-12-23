@@ -7,6 +7,8 @@ effort.py — per-effort planning folders in .claude-work/efforts/<slug>/.
   synapse effort resume SLUG                 make an open effort active and bind this session to it
   synapse effort wait SLUG --on TEXT         record what the effort waits on
   synapse effort park SLUG [--reason T]      set the effort aside
+  synapse effort take SLUG [--from NAME]     copy an effort from another checkout of this repository here
+  synapse effort return [SLUG]               sync a taken copy back to that checkout and release it
   synapse effort done SLUG [--reason T] [--json]   archive it and close it
   synapse effort cancel SLUG --reason T [--json]   archive it and close it, cancelled
   synapse effort migrate ...                 split .claude-work/current into efforts (effort_migrate.py)
@@ -17,7 +19,8 @@ ARTIFACTS. A session is bound to one effort through a small file in the Synapse
 home; the hooks read it so the planning files they touch are that effort's.
 Library functions used by hooks never raise. Nothing here deletes a user's file:
 a closed effort's folder is moved to efforts/_closed/ (os.rename, retried later
-by sweep_closed when it fails). Stdlib only.
+by sweep_closed when it fails). take, return and the sync of a taken copy are in
+effort_take.py. Stdlib only.
 """
 
 import json
@@ -34,6 +37,9 @@ if hasattr(sys.stdout, "reconfigure"):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
+
+if __name__ == "__main__":
+    sys.modules.setdefault("effort", sys.modules[__name__])   # effort_take imports this module
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent.parent
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
@@ -204,6 +210,10 @@ def auto_bind(root, session_id) -> str | None:
         opened = open_efforts(root)
         if len(opened) != 1:
             return None
+        if opened[0].get("in_use_by"):
+            import effort_take
+            if effort_take.holder(root, opened[0]["slug"], opened[0]):
+                return None
         slug = opened[0]["slug"]
         bind(session_id, root, slug)
         return slug
@@ -295,15 +305,46 @@ def _status_label(e: dict) -> str:
     return str(e.get("status"))
 
 
-def _sibling_lines(root, now: float) -> list[str]:
+def _take_note(root, e: dict) -> str:
+    """What the index adds to an effort that is a taken copy, or in use elsewhere."""
+    if not e.get("taken_from") and not e.get("in_use_by"):
+        return ""
+    import effort_take
+    if effort_take.base_of(root, e["slug"], e):
+        name = e["taken_from"].get("name")
+        state = effort_take.source_of(root, e["slug"], e)[0]
+        return (f"taken from {name}" + {"gone": ", which no longer has it",
+                                        "released": ", no longer in use by this copy"}.get(state, ""))
+    u = effort_take.holder(root, e["slug"], e)
+    return f"in use in {u.get('name')}" if u else ""
+
+
+def _listed_here(mine: list[dict], checkout, e: dict) -> bool:
+    """A sibling's effort that the index already shows: the source of a copy
+    here, or the copy of an effort here."""
+    for m in mine:
+        if m["slug"] != e["slug"]:
+            continue
+        source, use = m.get("taken_from"), m.get("in_use_by")
+        if isinstance(source, dict) and paths.same_path(source.get("path", ""), checkout):
+            return True
+        copy = e.get("taken_from")
+        if isinstance(use, dict) and isinstance(copy, dict) and use.get("id") == copy.get("id"):
+            return True
+    return False
+
+
+def _sibling_lines(root, now: float, mine: list[dict]) -> list[str]:
     rows = []
     for s in paths.sibling_roots(root):
         for e in open_efforts(s):
-            rows.append((e["touched"], s.name, e))
+            if not _listed_here(mine, s, e):
+                rows.append((e["touched"], s.name, e))
     if not rows:
         return []
     rows.sort(key=lambda r: r[0], reverse=True)
-    lines = ["Other checkouts of this repository (their own folders; not resumable from here):"]
+    lines = ["Other checkouts of this repository (their own folders; take an effort "
+             "into this one with `synapse effort take <slug>`):"]
     for touched, name, e in rows[:5]:
         lines.append(f"- {name}: {e['slug']} [{e['status']}] {_clip(e.get('title'))} ({_age(now - touched)})")
     if len(rows) > 5:
@@ -338,8 +379,9 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
         wd = paths.work_dir(root)
         legacy = (wd / "PLAN.md").is_file() or (wd / "EXECUTION.md").is_file()
         if not opened and not parked and not legacy:
-            return ("Synapse efforts in this project: 0 open, 0 parked. "
+            none = ("Synapse efforts in this project: 0 open, 0 parked. "
                     "Start new work with `synapse effort start <slug> --title \"...\"`.")
+            return "\n".join([none, *_sibling_lines(root, now, [])])
         bound = _bound(root, session_id)
         head = [f"Synapse efforts in this project: {len(opened)} open, {len(parked)} parked. "
                 f"This session is on {bound or 'none yet'}."]
@@ -354,14 +396,18 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
             head.append("Take one up with `synapse effort resume <slug>`, or start new work with "
                         "`synapse effort start <slug> --title \"...\"`; read only that effort's files "
                         "(.claude-work/efforts/<slug>/).")
+        if any(e.get("taken_from") or e.get("in_use_by") for e in opened + parked):
+            import effort_take
+            head.extend(effort_take.conflict_lines(opened + parked))
         body = []
         for e in opened[:INDEX_LIMIT]:
             extra = ""
             other = others_on(root, e["slug"], session_id)
             if other is not None:
                 extra = f"another session {_age(other)}"
+            note = _take_note(root, e)
             line = (f"- {e['slug']} [{_status_label(e)}] {_clip(e.get('title'))} "
-                    f"({_age(now - e['touched'])})")
+                    f"({_age(now - e['touched'])}{'; ' + note if note else ''})")
             if e["slug"] == bound:
                 line += " (this session" + (f"; {extra}" if extra else "") + ")"
             elif extra:
@@ -372,7 +418,7 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
             tail.append(f"- and {len(opened) - INDEX_LIMIT} more: `synapse effort list`")
         if legacy:
             tail.append(_current_line(root))
-        tail.extend(_sibling_lines(root, now))
+        tail.extend(_sibling_lines(root, now, opened + parked))
 
         def join(lines, hint):
             return "\n".join(head + lines + ([INDEX_MORE] if hint else []) + tail)
@@ -386,6 +432,18 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
         if len(text) > INDEX_CAP:   # the tail alone is too long
             text = text[:INDEX_CAP].rsplit("\n", 1)[0]
         return text
+    except Exception:
+        return ""
+
+
+def fresh_index_text(cwd) -> str:
+    """For a git checkout with no .claude-work at all: the lines about the open
+    efforts of the other checkouts, else "". Writes nothing. Never raises."""
+    try:
+        git = paths.find_upwards(Path(cwd), ".git")
+        if not git or paths.work_root(Path(cwd)) or os.path.lexists(git.parent / ".claude-work"):
+            return ""
+        return "\n".join(_sibling_lines(git.parent, time.time(), []))
     except Exception:
         return ""
 
@@ -694,7 +752,7 @@ def cmd_list(args) -> int:
         if args.json:
             print("[]")
             return 0
-        print("No effort folders in this project. Start one with "
+        print(fresh_index_text(Path.cwd()) or "No effort folders in this project. Start one with "
               "`synapse effort start <slug> --title \"...\"`.")
         return 0
     now = time.time()
@@ -779,6 +837,11 @@ def cmd_start(args) -> int:
 def cmd_resume(args) -> int:
     root = _root()
     meta = _need(root, args.slug)
+    _resume(args, root, meta)
+    return 0
+
+
+def _resume(args, root, meta: dict) -> None:
     session = _session(args)
     other = others_on(root, args.slug, session)
     write(root, args.slug, {**meta, "status": "active", "waiting_on": "", "reason": ""})
@@ -787,6 +850,42 @@ def cmd_resume(args) -> int:
     if other is not None:
         print(f"note: another session was active on this effort {_age(other)}; "
               "two sessions on one effort can overwrite each other's edits")
+    if meta.get("in_use_by") or meta.get("taken_from"):
+        import effort_take
+        use = effort_take.holder(root, args.slug, meta)
+        if use:
+            print(f"note: this effort is in use in {use.get('name')}; changes made here do not reach "
+                  "that copy, and changing the same file in both is a sync conflict")
+        note = _take_note(root, {**meta, "slug": args.slug})
+        if note.startswith("taken from"):
+            print(f"note: {note}")
+
+
+def cmd_take(args) -> int:
+    import effort_take
+    cwd = Path.cwd()
+    git = paths.find_upwards(cwd, ".git")
+    root = paths.work_root(cwd) or (git.parent if git else cwd)
+    name, notes = effort_take.take(root, args.slug, args.source)
+    _resume(args, root, read(root, args.slug))
+    print(f"note: `synapse checkpoint --stamp` and the end of the session sync your changes back to "
+          f"{name}; `synapse effort return {args.slug}` hands the effort back")
+    for line in notes:
+        print(line)
+    return 0
+
+
+def cmd_return(args) -> int:
+    import effort_take
+    root = _root()
+    session = _session(args)
+    slug = args.slug or _bound(root, session)
+    if not slug or root is None:
+        raise EffortError("no effort to return: name one, `synapse effort return <slug>`")
+    lines = effort_take.release(root, slug)
+    _drop_own_binding(session, root, slug)
+    print(f"Synapse effort returned: {slug}")
+    print("\n".join(lines))
     return 0
 
 
@@ -822,16 +921,33 @@ def cmd_close(args) -> int:
     if status == "cancelled" and not " ".join((args.reason or "").split()):
         raise EffortError("cancel needs a reason: --reason \"...\"")
     root = _root()
-    _need(root, args.slug)
-    out = close(root, args.slug, status, args.reason or "")
+    meta = _need(root, args.slug)
+    if meta.get("in_use_by"):
+        import effort_take
+        use = effort_take.holder(root, args.slug, meta)
+        if use:
+            raise EffortError(f"effort {args.slug!r} is in use in {use.get('name')}; nothing changed. Run "
+                              f"`synapse effort return {args.slug}` there, or close it there")
+    taken, lines = None, []
+    if meta.get("taken_from"):
+        import effort_take
+        taken = effort_take.close_copy(root, args.slug, status, args.reason or "")
+    if taken:
+        out, lines = taken
+    else:
+        out = close(root, args.slug, status, args.reason or "")
     _drop_own_binding(_session(args), root, args.slug)
     if args.json:
         print(json.dumps(out, indent=2))
+        if lines:
+            print("\n".join(lines), file=sys.stderr)
         return 0
     print(f"Synapse effort {status}: {args.slug}")
     if out["session_id"]:
         print(f"archive: {out['session_id']}")
     print(f"folder: {_rel(out['folder'])}")
+    for line in lines:
+        print(line)
     return 0
 
 
@@ -855,6 +971,14 @@ def parser():
     sp.add_argument("--session", default=None, help="session ID (default: CLAUDE_CODE_SESSION_ID)")
     sp = add("resume", cmd_resume, help="make an open effort active and bind this session")
     sp.add_argument("slug")
+    sp.add_argument("--session", default=None, help="session ID (default: CLAUDE_CODE_SESSION_ID)")
+    sp = add("take", cmd_take, help="copy an effort from another checkout of this repository here")
+    sp.add_argument("slug")
+    sp.add_argument("--from", dest="source", default=None, metavar="NAME",
+                    help="which checkout, by name, when more than one has it")
+    sp.add_argument("--session", default=None, help="session ID (default: CLAUDE_CODE_SESSION_ID)")
+    sp = add("return", cmd_return, help="sync a taken copy back to its checkout and release it")
+    sp.add_argument("slug", nargs="?", default=None)
     sp.add_argument("--session", default=None, help="session ID (default: CLAUDE_CODE_SESSION_ID)")
     sp = add("wait", cmd_wait, help="record what an effort waits on")
     sp.add_argument("slug")

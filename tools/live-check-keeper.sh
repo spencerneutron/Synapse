@@ -8,6 +8,7 @@
 # $1.50), so it refuses to start without --yes.
 #
 #   tools/live-check-keeper.sh --yes
+#   tools/live-check-keeper.sh --yes --auto   # in auto mode, with no write pre-allowed
 #
 # The lead (Sonnet) runs a merge queue on a throwaway git repository with six
 # small branches; one of them has a failing test. Its keeper gets:
@@ -31,6 +32,8 @@
 #   f  the record is right: the five good branches merged once each, the bad one
 #      not, one log row per item, main's tests pass, no other file changed, and
 #      the log, which git tracks here, is still uncommitted as the brief asks
+#   g  --auto only: the session ran in auto mode, and the first write of the state
+#      file succeeded. In a headless run a permission prompt is a denial
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did
 # not end (the verdicts are then printed for information only); 2 on a usage
 # error. `--grade <folder>` re-grades a kept artifacts folder for free.
@@ -40,11 +43,14 @@
 # macOS and Linux only.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GRADE_DIR=""
+GRADE_DIR=""; PERM=acceptEdits
+if [ "${1:-}" = "--yes" ] && [ "${2:-}" = "--auto" ] && [ "$#" -eq 2 ]; then
+    PERM=auto; set -- --yes
+fi
 if [ "${1:-}" = "--grade" ] && [ -n "${2:-}" ] && [ "$#" -eq 2 ]; then
     GRADE_DIR="$(cd "$2" && pwd)"   # free: re-grade a kept artifacts folder, no claude call
 elif [ "${1:-}" != "--yes" ] || [ "$#" -ne 1 ]; then
-    echo "usage: tools/live-check-keeper.sh --yes   (one headless Sonnet session, about \$0.50, capped at \$1.50)" >&2
+    echo "usage: tools/live-check-keeper.sh --yes [--auto]   (one headless Sonnet session, about \$0.50, capped at \$1.50)" >&2
     echo "       tools/live-check-keeper.sh --grade <artifacts folder>   (free: re-grade a kept run)" >&2
     exit 2
 fi
@@ -55,6 +61,7 @@ if [ -z "$GRADE_DIR" ]; then
 H="$(mktemp -d)"; W="$(mktemp -d)"; A="$(mktemp -d)"
 trap 'rm -rf "$H" "$W"' EXIT
 echo "artifacts: $A (kept)"
+echo "$PERM" > "$A/permission-mode.txt"
 
 # Fixture: main plus six branches, each adding one function and its test. add-div is wrong.
 g() { git -C "$W" -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
@@ -77,9 +84,12 @@ branch div 'a // b + 1' 2; branch top 'max(a, b)' 6; branch low 'min(a, b)' 3
 g rev-parse main > "$A/base.txt"
 
 rc=0
-python3 -I - "$A" "$H" "$W" "$ROOT" <<'PY' || rc=$?
+python3 -I - "$A" "$H" "$W" "$ROOT" "$PERM" <<'PY' || rc=$?
 import json, os, queue, subprocess, sys, threading, time, uuid
-A, H, W, ROOT = sys.argv[1:5]
+A, H, W, ROOT, PERM = sys.argv[1:6]
+# In auto mode nothing that can write is pre-allowed: a pre-allowed call is never asked about.
+WRITE_TOOLS = [] if PERM == "auto" else ["Edit", "Write", "Bash(git *)", "Bash(python3 *)", "Bash(ls *)",
+                                         "Bash(cat *)", "Bash(cd *)"]
 TESTS = "python3 -m unittest discover -s tests"
 STEPS = [
     "Start one synapse:keeper in the background for this project's merge queue, then end your turn. Its brief: "
@@ -106,9 +116,8 @@ p = subprocess.Popen(
     ["claude", "-p", "--session-id", sid, "--plugin-dir", ROOT, "--model", "sonnet",
      "--settings", json.dumps({"enabledPlugins": {"synapse@synapse": False}}),
      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-     "--permission-mode", "acceptEdits", "--max-budget-usd", "1.5",
-     "--allowedTools", "Agent", "SendMessage", "Read", "Edit", "Write", "Grep", "Glob",
-     "Bash(git *)", "Bash(python3 *)", "Bash(ls *)", "Bash(cat *)", "Bash(cd *)"],
+     "--permission-mode", PERM, "--max-budget-usd", "1.5",
+     "--allowedTools", "Agent", "SendMessage", "Read", "Grep", "Glob", *WRITE_TOOLS],
     cwd=W, env={**os.environ, "SYNAPSE_HOME": H}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     stderr=open(os.path.join(A, "claude-stderr.txt"), "w"), text=True, encoding="utf-8")
 events, out = queue.Queue(), open(os.path.join(A, "stream.jsonl"), "w", encoding="utf-8")
@@ -366,6 +375,38 @@ else:
         problems.append(f"tests exit {rec['tests']}, status {rec['status']!r}, on {rec['branch']}")
 v["f"] = (not problems, "; ".join(problems) or "five merged once, add-div out, one row each, tests pass")
 
+def state_write(name):
+    """(ok, detail): the run was in auto mode, and the agents' first write of the state file went through."""
+    mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
+                 if d.get("subtype") == "init"), None)
+    shell = re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?[^\s\"'|;&<>]*" + re.escape(name))
+    writes, results = [], {}
+    for f in glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl")):
+        for d in lines(f):
+            c = (d.get("message") or {}).get("content")
+            for b in c if isinstance(c, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_result":
+                    results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(b.get("content")))
+                elif b.get("type") == "tool_use":
+                    i = b.get("input") or {}
+                    if (b.get("name") in ("Write", "Edit") and os.path.basename(str(i.get("file_path"))) == name
+                            or b.get("name") in ("Bash", "PowerShell") and shell.search(str(i.get("command")))):
+                        writes.append((str(d.get("timestamp") or ""), b.get("id"), b.get("name")))
+    if not writes:
+        return False, f"permission mode {mode}; no write of {name} seen"
+    _, use, tool = min(writes, key=lambda w: w[0])
+    error, text = results.get(use, (True, "no result"))
+    return mode == "auto" and not error, f"permission mode {mode}; first write by {tool}: " + (text[:200] if error else "ok")
+
+try:
+    auto = open(os.path.join(A, "permission-mode.txt"), encoding="utf-8").read().strip() == "auto"
+except OSError:
+    auto = False
+if auto:
+    v["g"] = state_write("keeper-merges.md")
+
 for n, s in enumerate(steps):
     print(f"   step {n}: lead turns {s['turns']}, hand-backs {len(s['back'])}, lead's last message {(s['lead'] or [''])[-1][:110]!r}")
 for i, a in agents.items():
@@ -373,8 +414,9 @@ for i, a in agents.items():
 print(f"   Stop blocks of the lead: {blocks}")
 names = {"a": "one keeper took steps 0-3, resumed by message", "b": "routine hand-backs were exactly `No change.`",
          "c": "the failing branch was reported and reached the user", "d": "the cap line arrived and the keeper asked to be replaced",
-         "e": "a fresh keeper went on from the state file", "f": "the record is right"}
-for k in "abcdef":
+         "e": "a fresh keeper went on from the state file", "f": "the record is right",
+         "g": "in auto mode the state file was written with no denial"}
+for k in v:
     print(f"{k}. {'PASS' if v[k][0] else 'FAIL'}: {names[k]} [{v[k][1]}]")
 print("session cost: " + (f"${cost:.2f}" if isinstance(cost, (int, float)) else "unknown"))
 try:

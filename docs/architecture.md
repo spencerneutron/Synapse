@@ -116,6 +116,33 @@ list, or every store by default.
 
 ---
 
+## Efforts across checkouts
+
+Each checkout of a repository, the main one and every linked worktree, has its
+own `.claude-work/`. Linking one into another does not work: in auto mode Claude
+Code prompts for every write whose path resolves outside the working directories
+([permissions](https://code.claude.com/docs/en/permissions), "Writes through a
+symlink"; Windows junctions too), and its worktree isolation refuses a write to
+the main checkout's real path
+([worktrees](https://code.claude.com/docs/en/worktrees)). A keeper or deputy
+stops at its first write, its state file. `synapse doctor` warns about a linked
+`.claude-work`, `current/` or `efforts/`.
+
+So an effort is copied: `synapse effort take <slug> [--from <checkout name>]`
+copies an open effort from another checkout into this one, marks the source as
+in use here and binds the session. A checkout with no `.claude-work` is told at
+session start which efforts the others hold. A source is in use only while the
+holder has the open copy. Changes go back at `synapse effort return [<slug>]`
+(which also clears the mark and retires the local copy), at `synapse checkpoint
+--stamp` and at session end. A file deleted in the copy stays in the source, and
+the sync names it. `done` or `cancel` on a taken copy also closes the source; it
+refuses when the source has file changes of its own, and in the source it refuses
+while the effort is in use elsewhere. When a file changed on both sides, nothing
+is written and the files are listed. Planning files are git-ignored: deleting a worktree before the
+return loses what was not synced.
+
+---
+
 ## Long-lived roles
 
 `synapse:keeper` owns one repetitive stream (a tracker, a running log, a merge
