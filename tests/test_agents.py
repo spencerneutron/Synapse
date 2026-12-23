@@ -33,6 +33,8 @@ EXPECTED = {
 # contract and the state file's rules.
 BODY_CAP = 3000
 BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8500}
+# These wait on builds, tests and workers for longer than the 5 minutes their cache lasts by default.
+HOUR_CACHE = {"implementer", "deputy", "verifier", "keeper"}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
 NOT_IN_CORE = {"extractor"}
 
@@ -44,7 +46,11 @@ def frontmatter(path):
     fields = {}
     for line in head.splitlines():
         key, _, value = line.partition(":")
-        fields[key.strip()] = value.strip()
+        if line.startswith(" "):     # a key of the block above, such as experimental.cacheTtl
+            fields[parent] = {**(fields[parent] or {}), key.strip(): value.strip()}
+        else:
+            parent = key.strip()
+            fields[parent] = value.strip()
     return fields, body
 
 
@@ -131,6 +137,19 @@ class AgentTests(unittest.TestCase):
             fields, _ = frontmatter(path)
             self.assertFalse({"permissionMode", "hooks", "mcpServers"} & set(fields), path.name)
 
+    def test_exactly_the_waiting_roles_ask_for_the_hour_cache(self):
+        # `claude plugin validate --strict` passes a typo in the key or the value, so this must not.
+        for role in EXPECTED:
+            fields, _ = frontmatter(AGENTS / f"{role}.md")
+            head = (AGENTS / f"{role}.md").read_text(encoding="utf-8")[3:].split("\n---\n", 1)[0]
+            with self.subTest(role=role):
+                self.assertNotIn("cacheTtl", fields)
+                if role in HOUR_CACHE:
+                    self.assertEqual(fields.get("experimental"), {"cacheTtl": "1h"})
+                    self.assertIn("\nexperimental:\n  cacheTtl: 1h", head)
+                else:
+                    self.assertNotIn("experimental", fields)
+
     def test_core_rules_name_every_role_with_its_model(self):
         core = (ROOT / "instructions" / "core.md").read_text(encoding="utf-8")
         shown = {"sonnet": "Sonnet", "haiku": "Haiku", "opus": "Opus", "inherit": "Inherits yours"}
@@ -208,13 +227,21 @@ class AgentTests(unittest.TestCase):
             return found and found[0]
         skill = contract((ROOT / "skills" / "emission-contract" / "SKILL.md").read_text(encoding="utf-8"))
         self.assertTrue(skill)
-        for term in ("milestone", "deliverable", "blocker", "failure", "question", "ive lines or fewer"):
+        for term in ("milestone", "deliverable", "blocker", "failure", "question", "ive lines or fewer, 600 characters in all"):
             self.assertIn(term, skill)
         for role in EXPECTED:
             _, body = frontmatter(AGENTS / f"{role}.md")
             if "eporting contract" in body:
                 with self.subTest(role=role):
                     self.assertEqual(contract(body), skill)
+
+    def test_deputy_deliverable_example_has_the_size_it_asks_for(self):
+        _, body = frontmatter(AGENTS / "deputy.md")
+        report = body[body.index("## Report"):]
+        examples = re.findall(r"```text\n(.*?)\n```", report, re.S)
+        self.assertEqual(len(examples), 1)
+        self.assertLessEqual(len(examples[0]), 600)
+        self.assertLessEqual(len(examples[0].splitlines()), 5)
 
     def test_keeper_carries_the_lifecycle_rules(self):
         import nudge
@@ -324,6 +351,8 @@ class AgentTests(unittest.TestCase):
         rule = core[core.index("- Relaying:"):].split(" - ")[0]
         self.assertIn("failure, blocker or question always reaches them", rule)
         self.assertIn("`No change.`", rule)
+        self.assertIn("an unanswered question to the user goes first, before what you wait for", rule)
+        self.assertIn("in five lines or fewer, 600 characters in all, paths over pasted content", core)
         self.assertIn("reporting contract in `synapse:emission-contract`", core)
 
     def test_extract_session_skill_dispatches_the_extractor(self):

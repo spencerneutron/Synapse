@@ -825,6 +825,14 @@ class PreToolTests(GateBase):
             self.assertFalse(self.denied(tool=tool, ti=ti), ti)
         self.assertTrue(self.denied())   # threshold still due
 
+    def test_planning_file_shell_writes_are_never_denied(self):
+        self.set_count(5)
+        write_plan = "cat >> .claude-work/current/EXECUTION.md <<'EOF'\n- done\nEOF"
+        self.assertFalse(self.denied(ti={"command": write_plan}))
+        self.assertFalse(self.denied(tool="PowerShell",
+                                     ti={"command": "Add-Content .claude-work\\current\\PLAN.md x"}))
+        self.assertTrue(self.denied(ti={"command": write_plan + "\nmake"}))   # threshold still due
+
     def test_chained_commit_is_not_exempt(self):
         self.set_count(5)
         self.assertTrue(self.denied(ti={"command": "pytest && git commit -m x"}))

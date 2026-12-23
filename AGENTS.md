@@ -32,7 +32,9 @@ Synapse gives every session are in `instructions/`, not here.
   in its body. Allowlist tools with a Bash fallback for search (some Claude Code
   builds ship no Grep/Glob). The implementer also lists PowerShell: on Windows a
   Bash entry does not bring it in. Plugin agents ignore `permissionMode`,
-  `hooks`, and `mcpServers`. Only deputy, reviewer and implementer carry the
+  `hooks`, and `mcpServers`. The `experimental: cacheTtl: 1h` block on
+  implementer, verifier, keeper and deputy is experimental and `claude plugin
+  validate` does not check it; `tests/test_agents.py` does. Only deputy, reviewer and implementer carry the
   Agent tool, and Claude Code allows three layers below the main session, so
   only the deputy may have helpers that have helpers; `gate.py`'s `HELPERS`
   table is the single list of who may dispatch whom, and a new pair needs a row

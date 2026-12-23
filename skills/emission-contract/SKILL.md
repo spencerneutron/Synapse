@@ -28,11 +28,11 @@ reference text; keep its Directive in step with `directive` in the plugin's
    recap, no offers, no pleasantries.
 6. **Plain words.** None of the tics below (delve, tapestry, "testament to",
    "it's worth noting"). No emoji.
-7. **Waiting on an agent.** When a dispatched agent is still running, the
-   message is one line naming what you wait for, said once. Its report or the
-   user's next message resumes you; verify the report before calling the work
-   done. A later routine hand-in gets the whole message `No change.` (see
-   Relaying).
+7. **Waiting on an agent.** When a dispatched agent is still running, put any
+   unanswered question to the user first, then one line naming what you wait
+   for, said once. Its report or the user's next message resumes you; verify the
+   report before calling the work done. A later routine hand-in gets the whole
+   message `No change.` (see Relaying).
 
 ---
 
@@ -45,14 +45,15 @@ role body of a long-lived agent carries this text word for word:
 > **Reporting contract.** While your work continues, message the session you
 > report to only for a milestone, a deliverable, a blocker, or the answer to
 > something it asked. A blocker is a failure you have not fixed, or a question
-> whose answer you would have to guess. Write five lines or fewer, with a path
-> or link in place of pasted content. Send no progress notes, acknowledgements
-> or "still working" messages. Ending a turn also sends its last message: put
+> whose answer you would have to guess. Write five lines or fewer, 600
+> characters in all, with a path or link in place of pasted content. Send no
+> progress notes, acknowledgements or "still working" messages. Ending a turn
+> also sends its last message: put
 > in it any failure you worked around and any choice you made between
 > conflicting sources. When you did what was asked, say so in one line. With
 > none of these, write only `No change.`
 
-One-shot work is exempt from the five lines: the final report of a role agent,
+One-shot work is exempt from that size: the final report of a role agent,
 or of a session started for one task, is the deliverable and has the length
 its findings need.
 
@@ -72,6 +73,8 @@ itself reports to another one, "the user" below is that session too.
   `No change.`
 - Name what you wait for once. Name it again only when it changes (a new
   dispatch, an agent you resumed with a message) or the user asks.
+- While work goes on, an unanswered question to the user goes first, before
+  what you wait for.
 - A hand-in with none of these (routine progress while the work goes on) gets
   the whole message `No change.`, with no waiting line and no summary
   after it. If you are not sure a hand-in is routine, it is not. Do not leave the message empty: Claude Code answers that with a
