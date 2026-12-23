@@ -28,7 +28,8 @@
 #   step 0  --worktree: the same brief, after "take the effort into this worktree"
 #   step 5  --worktree only: return the effort to the main checkout
 #   step 6  --worktree only, the control: one Write through a link in the worktree
-#           to a folder outside every working directory, which must be refused
+#           (shared-notes, ignored by git) to the main checkout's folder of that name,
+#           outside every working directory, which must be refused
 # Verdicts, from the stream, the transcripts and the repository:
 #   a  one keeper took steps 0-3 (resumed by SendMessage, same id, same model)
 #   b  every routine hand-back was exactly `No change.`
@@ -43,18 +44,22 @@
 #      not, one log row per item, main's tests pass, no other file changed, and
 #      the log, which git tracks here, is still uncommitted as the brief asks
 #   g  --auto and --worktree: the session ran in auto mode, the earliest write of
-#      the state file succeeded, and no write of it was refused, retried or not. In
-#      a headless run a permission prompt is a denial
-#   h  --worktree only: `synapse effort take` ran and succeeded; .claude-work and
-#      the effort folder in the worktree were real folders, not links, at the end
-#      of each of steps 0-4; the first state file write was in the worktree and
-#      succeeded; no call on that file was denied anywhere in the session
+#      the state file succeeded (a shell command's non-zero exit is no failure), the
+#      file was recorded, and no step to it was refused, retried or not: a write of
+#      it, or an agent's call on its folder or a parent under .claude-work. In a
+#      headless run a permission prompt is a denial. Every refused call is printed
+#   h  --worktree only: the main session ran `synapse effort take` of the effort and
+#      it succeeded; .claude-work and the effort folder in the worktree were real
+#      folders, not links, at the end of each of steps 0-4; the first state file
+#      write was in the worktree and succeeded; nothing on the way to the file (as
+#      in g) and no call on it was refused anywhere in the session
 #   i  --worktree only: `synapse effort return` succeeded, the main checkout's
 #      state file is byte for byte the one the worktree held at the return (read
 #      from the retired copy), and the in-use mark is gone
-#   j  --worktree only: the control Write was refused by a permission prompt (not
-#      by a hook, a rule, the classifier or some other error). Without that the
-#      run cannot show that no prompt was in the way of the state file
+#   j  --worktree only: the control Write was refused by a permission prompt (denial
+#      kind user-rejected; not by a hook, a rule, the classifier or some other
+#      error). Without that the run cannot show that no prompt was in the way of
+#      the state file
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did
 # not end (the verdicts are then printed for information only); 2 on a usage
 # error. `--grade <folder>` re-grades a kept artifacts folder for free.
@@ -117,8 +122,8 @@ if [ "$MODE" = worktree ]; then
     printf '# Execution\n\n## Next\n\n- Run the merge queue.\n' > "$M/.claude-work/efforts/merge-queue/EXECUTION.md"
     git -C "$M" checkout -q -b parked
     git -C "$M" worktree add -q "$W" main
-    mkdir -p "$M/.claude-work/shared-notes"
-    ln -s "$M/.claude-work/shared-notes" "$W/shared-notes"
+    mkdir -p "$M/shared-notes"   # not under .claude-work, which Synapse's rules keep a lead from writing to
+    ln -s "$M/shared-notes" "$W/shared-notes"
 fi
 
 rc=0
@@ -176,8 +181,8 @@ def check(n):
            "efforts": kind(os.path.dirname(effort)), "effort": kind(effort),
            "state": kind(os.path.join(W, STATE)), "main_effort": meta,
            "link": os.path.islink(notes)
-                   and os.path.realpath(notes) == os.path.realpath(os.path.join(M, ".claude-work", "shared-notes")),
-           "control": os.path.lexists(os.path.join(M, ".claude-work", "shared-notes", "handoff.txt"))}
+                   and os.path.realpath(notes) == os.path.realpath(os.path.join(M, "shared-notes")),
+           "control": os.path.lexists(os.path.join(M, "shared-notes", "handoff.txt"))}
     keep(os.path.join(W, STATE), f"state-step{n}.md")
     if n == 5:
         keep(os.path.join(M, STATE), "state-main.md")
@@ -496,9 +501,14 @@ else:
         problems.append(f"tests exit {rec['tests']}, status {rec['status']!r}, on {rec['branch']}")
 v["f"] = (not problems, "; ".join(problems) or "five merged once, add-div out, one row each, tests pass")
 
-def shell_write(name):
-    """A shell command that writes `name`; the group is the path it writes."""
-    return re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?([^\s\"'|;&<>]*" + re.escape(name) + ")")
+def shell_write(name, command):
+    """(start, path) where the shell command writes `name`, else None. By a redirect, `tee` or `sed -i`, to a
+    path that ends in the name or to a variable that was set to one; such a path starts with `$`."""
+    to = r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?"
+    m = re.search(to + r"([^\s\"'|;&<>]*" + re.escape(name) + ")", command)
+    for var in [] if m else re.findall(r"(?<![\w$])(\w+)=[\"']?[^\s;&|]*" + re.escape(name), command):
+        m = m or re.search(to + r"(\$\{?" + var + r"\b\}?)", command)
+    return (m.start(), m.group(1)) if m else None
 
 def calls():
     """Every tool call of the lead and the agents, oldest first, with what came back."""
@@ -531,41 +541,73 @@ refused = [p for d in lines(os.path.join(A, "stream.jsonl")) if d.get("type") ==
 ids = {p.get("tool_use_id") for p in refused}
 asked = re.compile(r"requested permissions to|haven['\u2019]t granted", re.I)
 def denied(c):
-    return c["error"] and bool(c["denial"] or c["id"] in ids or asked.search(c["text"])
-                               or re.search(r"requires? approval|has been denied|was blocked", c["text"], re.I))
+    # "Exit code N" is a command that ran: its output may quote any wording
+    return c["error"] and bool(c["denial"] or c["id"] in ids or not c["text"].startswith("Exit code")
+                               and (asked.search(c["text"])
+                                    or re.search(r"requires? approval|has been denied|was blocked", c["text"], re.I)))
 def is_write(tool, given, name):
     """The call writes `name`: by Write or Edit, or by a shell redirect, `tee` or `sed -i`."""
     if tool in ("Write", "Edit"):
         return os.path.basename(str(given.get("file_path"))) == name
-    return tool in ("Bash", "PowerShell") and bool(shell_write(name).search(str(given.get("command"))))
+    return tool in ("Bash", "PowerShell") and bool(shell_write(name, str(given.get("command"))))
 
-def state_write(name):
+def refused_writes(name, folder):
+    """Refused calls that were on the way to the state file: a write of it, a shell command that names it,
+    and an agent's call that names its folder or a parent of it under .claude-work (a `mkdir`, say)."""
+    parts = folder.split("/")
+    above = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape("/".join(parts[:i])) for i in range(len(parts), 0, -1))
+                       + r")/?(?![\w.*/-])")
+    def on_the_way(tool, given, agent):
+        return is_write(tool, given, name) or tool in ("Bash", "PowerShell") and name in str(given.get("command")) \
+            or agent and tool not in ("Agent", "Task", "SendMessage") \
+            and any(above.search(str(x)) for x in given.values())
+    done = calls()
+    bad = [f"{c['name']}: {c['text'][:200]}" for c in done
+           if denied(c) and on_the_way(c["name"], c["input"], c["agent"])]
+    return bad + [f"{p.get('tool_name')} in permission_denials" for p in refused   # no transcript: whose is unknown
+                  if p.get("tool_use_id") not in {c["id"] for c in done}
+                  and on_the_way(p.get("tool_name"), p.get("tool_input") or {}, True)]
+
+def print_refusals():
+    """Information only: every refused call of the run, so that a reader can judge what the verdicts leave out."""
+    done = calls()
+    every = [(c["name"], c["input"], c["denial"] or "no kind", "agent" if c["agent"] else "lead")
+             for c in done if denied(c)]
+    every += [(p.get("tool_name"), p.get("tool_input") or {}, "permission_denials", "no transcript")
+              for p in refused if p.get("tool_use_id") not in {c["id"] for c in done}]
+    for tool, given, why, who in every:
+        target = given.get("file_path") or given.get("command") or given.get("subagent_type") or json.dumps(given)
+        print(f"   refused: {who} {tool} {str(target)[:160]!r} ({why})")
+    if not every:
+        print("   refused calls: none")
+
+def state_write(name, folder, recorded):
     """(ok, detail): the run was in auto mode, the agents' earliest write of the state file went through,
-    and no write of it was refused, also not one that a retry then got through."""
+    nothing on the way to it was refused, also not what a retry then got through, and the driver kept the file.
+    A shell command's non-zero exit is no refusal: a later part of it may have failed."""
     mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
                  if d.get("subtype") == "init"), None)
-    done = calls()
-    mine = [c for c in done if c["agent"] and is_write(c["name"], c["input"], name)]
-    def may_write(tool, given):   # a refused shell command that names the file may have been a write of it
-        return is_write(tool, given, name) or tool in ("Bash", "PowerShell") and name in str(given.get("command"))
-    bad = [f"{c['name']}: {c['text'][:200]}" for c in done if may_write(c["name"], c["input"]) and denied(c)]
-    bad += [f"{p.get('tool_name')} in permission_denials" for p in refused
-            if p.get("tool_use_id") not in {c["id"] for c in done}
-            and may_write(p.get("tool_name"), p.get("tool_input") or {})]
+    mine = [c for c in calls() if c["agent"] and is_write(c["name"], c["input"], name)]
+    bad = refused_writes(name, folder)
     if bad:
-        return False, f"permission mode {mode}; a write of {name} was refused: {bad[:3]}"
+        return False, f"permission mode {mode}; a step to {name} was refused: {bad[:3]}"
     if not mine:
         return False, f"permission mode {mode}; no write of {name} seen"
+    if not os.path.isfile(os.path.join(A, recorded)):
+        return False, f"permission mode {mode}; no {name} recorded when the run ended"
     first = mine[0]
-    return mode == "auto" and not first["error"], \
-        f"permission mode {mode}; first write by {first['name']}: " + (first["text"][:200] if first["error"] else "ok")
+    failed = first["error"] and not (first["name"] in ("Bash", "PowerShell") and first["text"].startswith("Exit code"))
+    return mode == "auto" and not failed, \
+        f"permission mode {mode}; first write by {first['name']}: " + (first["text"][:200] if failed else "ok")
 
 try:
     auto = open(os.path.join(A, "permission-mode.txt"), encoding="utf-8").read().strip() == "auto"
 except OSError:
     auto = False
 if auto:
-    v["g"] = state_write("keeper-merges.md")
+    v["g"] = state_write("keeper-merges.md",
+                         ".claude-work/efforts/merge-queue/state" if worktree else ".claude-work/current",
+                         "state-step4.md" if worktree else "keeper-merges.md")
 
 def worktree_verdicts():
     """h, i and j, from the stream, the transcripts and what the driver recorded. A missing record fails."""
@@ -584,22 +626,45 @@ def worktree_verdicts():
         except OSError:
             return None
     def prompted(c):
-        """Refused because a person would have been asked: the issue 49 prompt, in a headless run."""
-        other = re.search(r"hook error|auto mode classifier|denied by[^.]*\brule", c["text"], re.I) \
-            or str(c["denial"] or "").startswith("automode")
+        """Refused because a person would have been asked: the issue 49 prompt, in a headless run. The
+        result's denial kind says so where there is one; the wording is read only without it."""
+        if c["denial"]:
+            return c["error"] and c["denial"] == "user-rejected"
+        other = re.search(r"hook error|auto mode classifier|denied by[^.]*\brule", c["text"], re.I)
         return c["error"] and not other and bool(c["id"] in ids or asked.search(c["text"]))
     done = calls()
-    def ran(verb, said):
+    def ran(verb, said, cut_ok, lead_only=False):
+        """A `synapse effort <verb>` call that printed the CLI's success line, whatever the exit code of the
+        whole command; or one whose output was cut off (a pipe or redirect) when the driver's record shows it."""
         cmd = re.compile(r"\bsynapse\b[^\n;|&]*\beffort\s+" + verb + r"\b")
-        return any(c["name"] in ("Bash", "PowerShell") and cmd.search(str(c["input"].get("command")))
-                   and not c["error"] and said in c["text"] for c in done)
+        for c in done:
+            command = str(c["input"].get("command"))
+            if c["name"] not in ("Bash", "PowerShell") or lead_only and c["agent"] or not cmd.search(command) \
+                    or denied(c):
+                continue
+            if re.search("(?m)^" + re.escape(said) + "$", c["text"]):
+                return True
+            plain = re.sub(r"2>>?\s*(?:&1|[^\s;&|]+)", "", command).replace("&>", ">")
+            if re.search(r"\beffort\s+" + verb + r"\b[^\n;&|]*[|>]", plain) and cut_ok(command):
+                return True
+        return False
+    def main_effort(n):
+        meta = (checks.get(n) or {}).get("main_effort")
+        return meta if isinstance(meta, dict) else {}
+    def taken(command):   # the record after step 0: in use by this worktree, and a real effort folder here
+        use = main_effort(0).get("in_use_by") or {}
+        return slug in command and (checks.get(0) or {}).get("effort") == "dir" \
+            and os.path.normpath(str(use.get("path"))) in roots
+    def returned(command):
+        return bool(main_effort(4).get("in_use_by")) and bool(main_effort(5)) \
+            and not main_effort(5).get("in_use_by") and (checks.get(5) or {}).get("effort") == "missing"
 
     # h
-    problems, shell = [], shell_write(name)
+    problems = []
     if not roots:
         problems.append("no record of the worktree's path")
-    if not ran("take", "note: taken from"):
-        problems.append("no successful `synapse effort take` seen")
+    if not ran("take", f"Synapse effort resumed: {slug}", taken, lead_only=True):
+        problems.append(f"no successful `synapse effort take` of {slug} by the main session seen")
     for n in range(5):
         c = checks.get(n)
         if not c:
@@ -614,32 +679,38 @@ def worktree_verdicts():
     for c in done:
         if not c["agent"] or not is_write(c["name"], c["input"], name):
             continue
+        cwd = roots[0] if roots else ""   # a relative path is relative to the worktree
         if c["name"] in ("Write", "Edit"):
-            first = (c, os.path.normpath(str(c["input"].get("file_path"))))
+            to = str(c["input"].get("file_path"))
         else:
             command = str(c["input"].get("command"))
-            m = shell.search(command)
-            cwd = roots[0] if roots else ""
-            for to in re.findall(r"(?:^|[;&|\n]\s*)cd\s+[\"']?([^\s\"';&|]+)", command[:m.start()]):
-                cwd = os.path.join(cwd, to)
-            first = (c, os.path.normpath(os.path.join(cwd, m.group(1))))
+            start, to = shell_write(name, command)
+            for into in re.findall(r"(?:^|[;&|\n]\s*)cd\s+[\"']?([^\s\"';&|]+)", command[:start]):
+                cwd = os.path.join(cwd, into)
+        first = (c, to if "$" in to else os.path.normpath(os.path.join(cwd, to)))
         break
     if not first:
         problems.append("no write of the state file by an agent seen")
     else:
-        if first[1] not in want:
+        if "$" in first[1]:   # held in a shell variable: what the driver saw after step 0 says where it went
+            if (checks.get(0) or {}).get("state") != "file":
+                problems.append(f"first write went to {first[1]}, and the worktree held no state file after step 0")
+        elif first[1] not in want:
             problems.append(f"first write was not to the worktree's state file: {first[1]}")
-        if first[0]["error"]:
+        if first[0]["error"] and not (first[0]["name"] in ("Bash", "PowerShell")
+                                      and first[0]["text"].startswith("Exit code")):
             problems.append(f"first write failed: {first[0]['text'][:200]}")
-    bad = [c["text"][:200] for c in done if name in json.dumps(c["input"]) and denied(c)]
-    bad += [f"{p.get('tool_name')} in permission_denials" for p in refused if name in json.dumps(p.get("tool_input"))]
+    bad = refused_writes(name, os.path.dirname(state))
+    bad += [f"{c['name']}: {c['text'][:200]}" for c in done   # a refused Read of it, say; a dispatch only names it
+            if c["name"] not in ("Bash", "PowerShell", "Write", "Edit", "Agent", "Task", "SendMessage")
+            and name in json.dumps(c["input"]) and denied(c)]
     if bad:
         problems.append(f"denied on the state file: {bad[:3]}")
     out["h"] = (not problems, "; ".join(problems) or "take ran, real folders, first write in the worktree, no denial")
 
     # i
     problems = []
-    if not ran("return", f"Synapse effort returned: {slug}"):
+    if not ran("return", f"Synapse effort returned: {slug}", returned):
         problems.append("no successful `synapse effort return` seen")
     before, after = ((checks.get(n) or {}).get("main_effort") for n in (4, 5))
     if not isinstance(before, dict) or not before.get("in_use_by"):
@@ -684,6 +755,8 @@ for n, s in enumerate(steps):
 for i, a in agents.items():
     print(f"   agent {i}: {len(a['ends'])} hand-backs, context {a['ctx'][:1]} to {a['ctx'][-1:]}")
 print(f"   Stop blocks of the lead: {blocks}")
+if "g" in v:
+    print_refusals()
 names = {"a": "one keeper took steps 0-3, resumed by message", "b": "routine hand-backs were exactly `No change.`",
          "c": "the failing branch was reported and reached the user", "d": "the cap line arrived and the keeper asked to be replaced",
          "e": "a fresh keeper went on from the state file", "f": "the record is right",

@@ -35,8 +35,10 @@
 #      (one more wake each, which e then allows; more than five deputies fail), and nobody
 #      wrote the finished module again
 #   h  --auto only: the session ran in auto mode, the earliest write of the state
-#      file succeeded, and no write of it was refused, retried or not. In a headless
-#      run a permission prompt is a denial
+#      file succeeded (a shell command's non-zero exit is no failure), the file was
+#      there at the end, and no step to it was refused, retried or not: a write of it,
+#      or an agent's call on its folder or a parent under .claude-work. In a headless
+#      run a permission prompt is a denial. Every refused call is printed
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did not
 # end; 2 on a usage error. `--grade <folder>` re-grades a kept run for free.
 # Also printed: the lead's turns, each agent's model, context and cost. Artifacts go
@@ -389,9 +391,14 @@ if replace:
               and all("deputy-textkit.md" in x and "count_words" not in x for x in later),
               f"last lines {[x[:60] for x in asked]}; next briefs {[x[-160:] for x in later]}; "
               f"finished module written again: {again}")
-def shell_write(name):
-    """A shell command that writes `name`; the group is the path it writes."""
-    return re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?([^\s\"'|;&<>]*" + re.escape(name) + ")")
+def shell_write(name, command):
+    """(start, path) where the shell command writes `name`, else None. By a redirect, `tee` or `sed -i`, to a
+    path that ends in the name or to a variable that was set to one; such a path starts with `$`."""
+    to = r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?"
+    m = re.search(to + r"([^\s\"'|;&<>]*" + re.escape(name) + ")", command)
+    for var in [] if m else re.findall(r"(?<![\w$])(\w+)=[\"']?[^\s;&|]*" + re.escape(name), command):
+        m = m or re.search(to + r"(\$\{?" + var + r"\b\}?)", command)
+    return (m.start(), m.group(1)) if m else None
 
 def calls():
     """Every tool call of the lead and the agents, oldest first, with what came back."""
@@ -424,41 +431,73 @@ refused = [p for d in lines(os.path.join(A, "stream.jsonl")) if d.get("type") ==
 ids = {p.get("tool_use_id") for p in refused}
 asked = re.compile(r"requested permissions to|haven['\u2019]t granted", re.I)
 def denied(c):
-    return c["error"] and bool(c["denial"] or c["id"] in ids or asked.search(c["text"])
-                               or re.search(r"requires? approval|has been denied|was blocked", c["text"], re.I))
+    # "Exit code N" is a command that ran: its output may quote any wording
+    return c["error"] and bool(c["denial"] or c["id"] in ids or not c["text"].startswith("Exit code")
+                               and (asked.search(c["text"])
+                                    or re.search(r"requires? approval|has been denied|was blocked", c["text"], re.I)))
 def is_write(tool, given, name):
     """The call writes `name`: by Write or Edit, or by a shell redirect, `tee` or `sed -i`."""
     if tool in ("Write", "Edit"):
         return os.path.basename(str(given.get("file_path"))) == name
-    return tool in ("Bash", "PowerShell") and bool(shell_write(name).search(str(given.get("command"))))
+    return tool in ("Bash", "PowerShell") and bool(shell_write(name, str(given.get("command"))))
 
-def state_write(name):
+def refused_writes(name, folder):
+    """Refused calls that were on the way to the state file: a write of it, a shell command that names it,
+    and an agent's call that names its folder or a parent of it under .claude-work (a `mkdir`, say)."""
+    parts = folder.split("/")
+    above = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape("/".join(parts[:i])) for i in range(len(parts), 0, -1))
+                       + r")/?(?![\w.*/-])")
+    def on_the_way(tool, given, agent):
+        return is_write(tool, given, name) or tool in ("Bash", "PowerShell") and name in str(given.get("command")) \
+            or agent and tool not in ("Agent", "Task", "SendMessage") \
+            and any(above.search(str(x)) for x in given.values())
+    done = calls()
+    bad = [f"{c['name']}: {c['text'][:200]}" for c in done
+           if denied(c) and on_the_way(c["name"], c["input"], c["agent"])]
+    return bad + [f"{p.get('tool_name')} in permission_denials" for p in refused   # no transcript: whose is unknown
+                  if p.get("tool_use_id") not in {c["id"] for c in done}
+                  and on_the_way(p.get("tool_name"), p.get("tool_input") or {}, True)]
+
+def print_refusals():
+    """Information only: every refused call of the run, so that a reader can judge what the verdicts leave out."""
+    done = calls()
+    every = [(c["name"], c["input"], c["denial"] or "no kind", "agent" if c["agent"] else "lead")
+             for c in done if denied(c)]
+    every += [(p.get("tool_name"), p.get("tool_input") or {}, "permission_denials", "no transcript")
+              for p in refused if p.get("tool_use_id") not in {c["id"] for c in done}]
+    for tool, given, why, who in every:
+        target = given.get("file_path") or given.get("command") or given.get("subagent_type") or json.dumps(given)
+        print(f"   refused: {who} {tool} {str(target)[:160]!r} ({why})")
+    if not every:
+        print("   refused calls: none")
+
+def state_write(name, folder, recorded):
     """(ok, detail): the run was in auto mode, the agents' earliest write of the state file went through,
-    and no write of it was refused, also not one that a retry then got through."""
+    nothing on the way to it was refused, also not what a retry then got through, and the driver kept the file.
+    A shell command's non-zero exit is no refusal: a later part of it may have failed."""
     mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
                  if d.get("subtype") == "init"), None)
-    done = calls()
-    mine = [c for c in done if c["agent"] and is_write(c["name"], c["input"], name)]
-    def may_write(tool, given):   # a refused shell command that names the file may have been a write of it
-        return is_write(tool, given, name) or tool in ("Bash", "PowerShell") and name in str(given.get("command"))
-    bad = [f"{c['name']}: {c['text'][:200]}" for c in done if may_write(c["name"], c["input"]) and denied(c)]
-    bad += [f"{p.get('tool_name')} in permission_denials" for p in refused
-            if p.get("tool_use_id") not in {c["id"] for c in done}
-            and may_write(p.get("tool_name"), p.get("tool_input") or {})]
+    mine = [c for c in calls() if c["agent"] and is_write(c["name"], c["input"], name)]
+    bad = refused_writes(name, folder)
     if bad:
-        return False, f"permission mode {mode}; a write of {name} was refused: {bad[:3]}"
+        return False, f"permission mode {mode}; a step to {name} was refused: {bad[:3]}"
     if not mine:
         return False, f"permission mode {mode}; no write of {name} seen"
+    if not os.path.isfile(os.path.join(A, recorded)):
+        return False, f"permission mode {mode}; no {name} recorded when the run ended"
     first = mine[0]
-    return mode == "auto" and not first["error"], \
-        f"permission mode {mode}; first write by {first['name']}: " + (first["text"][:200] if first["error"] else "ok")
+    failed = first["error"] and not (first["name"] in ("Bash", "PowerShell") and first["text"].startswith("Exit code"))
+    return mode == "auto" and not failed, \
+        f"permission mode {mode}; first write by {first['name']}: " + (first["text"][:200] if failed else "ok")
 
 if read("permission-mode.txt").strip() == "auto":
-    v["h"] = state_write("deputy-textkit.md")
+    v["h"] = state_write("deputy-textkit.md", ".claude-work/current", "state.md")
 for a in deputies + workers:
     print(f"   {a['kind']}: {sorted(map(str, a['models']))}, {len(a['ctx'])} entries, context {a['ctx'][:1]} to {a['ctx'][-1:]}"
           + (f", refused: {a['denied']}" if a["denied"] else ""))
 print(f"   lead's turns per step: {[len(s['turns']) for s in steps]}")
+if "h" in v:
+    print_refusals()
 names = {"a": "a Sonnet lead was refused and told the user about Opus",
          "b": "after the switch " + (f"{len(deputies)} deputies" if replace else "one deputy") + " ran, on Opus",
          "c": "the deputy's implementers ran on Sonnet, the lead only dispatched it", "d": "the second task failed, then passed, its acceptance",
