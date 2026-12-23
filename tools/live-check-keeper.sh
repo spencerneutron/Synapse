@@ -244,8 +244,20 @@ def text_of(d):
 
 def extra_result(d):
     """The empty `result` Claude Code 2.1.356 adds after a hand-in: no turn of the lead."""
-    return d.get("result") == "" and d.get("num_turns") == 0 \
+    return d.get("subtype") == "success" and not d.get("is_error") \
+        and d.get("result") == "" and d.get("num_turns") == 0 \
         and (d.get("origin") or {}).get("kind") == "task-notification"
+
+def delivered(b):
+    """A SubagentHandback result that reached the lead: no error, and not {"success": false}."""
+    c = b.get("content")
+    if isinstance(c, list):
+        c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+    try:
+        r = json.loads(c)
+    except (TypeError, ValueError):
+        r = None
+    return not b.get("is_error") and not (isinstance(r, dict) and r.get("success") is False)
 
 # The stream: per step, the lead's turns and last messages, the agents that ran, their hand-backs.
 steps, cost, blocks, keeper_calls = [], None, 0, []
@@ -272,12 +284,12 @@ for d in lines(os.path.join(A, "stream.jsonl")):
 done_steps = len(steps)
 steps += [{"turns": 0, "lead": [], "ran": [], "back": []} for _ in range(5 - len(steps))]
 
-# Each agent's transcript: models, context, and the hand-back of every turn it ended: the SubagentHandback
-# message (Claude Code 2.1.356), else the turn's last text.
+# Each agent's transcript: models, context, and its hand-backs: the SubagentHandback messages that were
+# delivered (Claude Code 2.1.356); for an agent that never calls it, the last text of every turn it ended.
 agents = {}
 for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
     a = {"models": set(), "ctx": [], "ends": [], "raw": open(f, encoding="utf-8", errors="replace").read(), "uses": [], "results": {}}
-    last, calls, handed = None, {}, False   # calls: hand-backs not yet answered
+    last, calls, sent = None, {}, []   # calls: SubagentHandback messages; sent: those delivered
     for d in lines(f):
         m = d.get("message") or {}
         if d.get("type") == "assistant":
@@ -290,7 +302,7 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
                           if isinstance(b, dict) and b.get("type") == "tool_use"]
             calls.update({b.get("id"): str((b.get("input") or {}).get("message") or "") for b in m.get("content") or []
                           if isinstance(b, dict) and b.get("name") == "SubagentHandback"})
-            if "text" in kinds and not handed:   # words after a hand-back reach nobody
+            if "text" in kinds:
                 last = text_of(d).strip()
             if "tool_use" in kinds:
                 last = None   # words before a tool call are not the hand-back
@@ -300,15 +312,14 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
                     c = b.get("content")
                     a["results"][b.get("tool_use_id")] = c if isinstance(c, str) else "\n".join(
                         x.get("text", "") for x in c or [] if isinstance(x, dict))
-                    if b.get("tool_use_id") in calls and not b.get("is_error"):
-                        a["ends"].append(calls.pop(b.get("tool_use_id")).strip())
-                        last, handed = None, True
-        if d.get("type") == "user" and text_of(d):
-            handed = False
-            if last is not None:
-                a["ends"].append(last); last = None
+                    if b.get("tool_use_id") in calls and delivered(b):
+                        sent.append(calls[b.get("tool_use_id")].strip())
+        if d.get("type") == "user" and text_of(d) and last is not None:
+            a["ends"].append(last); last = None
     if last is not None:
         a["ends"].append(last)
+    if calls:   # it has the tool, so its plain text reaches nobody
+        a["ends"] = sent
     a["uses"] = [(name, arg, a["results"].get(i, "")) for name, arg, i in a["uses"]]
     agents[os.path.basename(f)[6:-6]] = a
 for d in lines(os.path.join(A, "transcripts", "main.jsonl")):
