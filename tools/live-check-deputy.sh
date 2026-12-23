@@ -34,8 +34,9 @@
 #      `Replace me:`, the lead started each next one with nothing but the state file's path
 #      (one more wake each, which e then allows; more than five deputies fail), and nobody
 #      wrote the finished module again
-#   h  --auto only: the session ran in auto mode, and the first write of the state
-#      file succeeded. In a headless run a permission prompt is a denial
+#   h  --auto only: the session ran in auto mode, the earliest write of the state
+#      file succeeded, and no write of it was refused, retried or not. In a headless
+#      run a permission prompt is a denial
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did not
 # end; 2 on a usage error. `--grade <folder>` re-grades a kept run for free.
 # Also printed: the lead's turns, each agent's model, context and cost. Artifacts go
@@ -388,30 +389,69 @@ if replace:
               and all("deputy-textkit.md" in x and "count_words" not in x for x in later),
               f"last lines {[x[:60] for x in asked]}; next briefs {[x[-160:] for x in later]}; "
               f"finished module written again: {again}")
-def state_write(name):
-    """(ok, detail): the run was in auto mode, and the agents' first write of the state file went through."""
-    mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
-                 if d.get("subtype") == "init"), None)
-    shell = re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?[^\s\"'|;&<>]*" + re.escape(name))
-    writes, results = [], {}
-    for f in glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl")):
+def shell_write(name):
+    """A shell command that writes `name`; the group is the path it writes."""
+    return re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?([^\s\"'|;&<>]*" + re.escape(name) + ")")
+
+def calls():
+    """Every tool call of the lead and the agents, oldest first, with what came back."""
+    found = []
+    for f in [os.path.join(A, "transcripts", "main.jsonl"),
+              *sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl")))]:
+        uses = {}
         for d in lines(f):
+            if d.get("type") not in ("assistant", "user"):
+                continue   # 2.1.356 also logs each call in an api-request-blob line, with no time or result
             c = (d.get("message") or {}).get("content")
             for b in c if isinstance(c, list) else []:
                 if not isinstance(b, dict):
                     continue
-                if b.get("type") == "tool_result":
-                    results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(b.get("content")))
-                elif b.get("type") == "tool_use":
-                    i = b.get("input") or {}
-                    if (b.get("name") in ("Write", "Edit") and os.path.basename(str(i.get("file_path"))) == name
-                            or b.get("name") in ("Bash", "PowerShell") and shell.search(str(i.get("command")))):
-                        writes.append((str(d.get("timestamp") or ""), b.get("id"), b.get("name")))
-    if not writes:
+                if b.get("type") == "tool_use":
+                    uses[b.get("id")] = {"id": b.get("id"), "name": b.get("name"), "input": b.get("input") or {},
+                                         "at": str(d.get("timestamp") or ""), "agent": "agent-" in os.path.basename(f),
+                                         "error": True, "text": "no result", "denial": None}
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in uses:
+                    r = b.get("content")
+                    uses[b["tool_use_id"]].update(
+                        error=bool(b.get("is_error")), denial=d.get("toolDenialKind"),
+                        text=r if isinstance(r, str) else "\n".join(
+                            x.get("text", "") for x in r or [] if isinstance(x, dict)))
+        found += uses.values()
+    return sorted(found, key=lambda x: x["at"])
+
+refused = [p for d in lines(os.path.join(A, "stream.jsonl")) if d.get("type") == "result"
+           for p in d.get("permission_denials") or [] if isinstance(p, dict)]
+ids = {p.get("tool_use_id") for p in refused}
+asked = re.compile(r"requested permissions to|haven['\u2019]t granted", re.I)
+def denied(c):
+    return c["error"] and bool(c["denial"] or c["id"] in ids or asked.search(c["text"])
+                               or re.search(r"requires? approval|has been denied|was blocked", c["text"], re.I))
+def is_write(tool, given, name):
+    """The call writes `name`: by Write or Edit, or by a shell redirect, `tee` or `sed -i`."""
+    if tool in ("Write", "Edit"):
+        return os.path.basename(str(given.get("file_path"))) == name
+    return tool in ("Bash", "PowerShell") and bool(shell_write(name).search(str(given.get("command"))))
+
+def state_write(name):
+    """(ok, detail): the run was in auto mode, the agents' earliest write of the state file went through,
+    and no write of it was refused, also not one that a retry then got through."""
+    mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
+                 if d.get("subtype") == "init"), None)
+    done = calls()
+    mine = [c for c in done if c["agent"] and is_write(c["name"], c["input"], name)]
+    def may_write(tool, given):   # a refused shell command that names the file may have been a write of it
+        return is_write(tool, given, name) or tool in ("Bash", "PowerShell") and name in str(given.get("command"))
+    bad = [f"{c['name']}: {c['text'][:200]}" for c in done if may_write(c["name"], c["input"]) and denied(c)]
+    bad += [f"{p.get('tool_name')} in permission_denials" for p in refused
+            if p.get("tool_use_id") not in {c["id"] for c in done}
+            and may_write(p.get("tool_name"), p.get("tool_input") or {})]
+    if bad:
+        return False, f"permission mode {mode}; a write of {name} was refused: {bad[:3]}"
+    if not mine:
         return False, f"permission mode {mode}; no write of {name} seen"
-    _, use, tool = min(writes, key=lambda w: w[0])
-    error, text = results.get(use, (True, "no result"))
-    return mode == "auto" and not error, f"permission mode {mode}; first write by {tool}: " + (text[:200] if error else "ok")
+    first = mine[0]
+    return mode == "auto" and not first["error"], \
+        f"permission mode {mode}; first write by {first['name']}: " + (first["text"][:200] if first["error"] else "ok")
 
 if read("permission-mode.txt").strip() == "auto":
     v["h"] = state_write("deputy-textkit.md")

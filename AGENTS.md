@@ -157,7 +157,7 @@ Sonnet workers with one wake of the lead (about $1.10 per run, capped at $3;
 `--replace` lowers the cap so that replacements follow, about $1.60; `--grade
 <folder>` as above).
 With `--auto` either of these two runs in auto mode with no write pre-allowed,
-and grades that the first state file write went through with no denial; the
+and grades that the state file was written and no write of it was refused; the
 default `acceptEdits` run cannot show a permission prompt.
 Run it after a change to `gate.py`'s deputy guard, and on a new Claude Code
 release: the guard waits for the transcript entry of the call it judges.
