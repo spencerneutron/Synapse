@@ -4,7 +4,8 @@
 # headless session with this repo as the plugin and several user turns. Unit
 # tests cover the hooks against recorded input; only a live session shows what
 # a resumed agent does, what its hand-back costs the lead, and whether the lead
-# acts on `Replace me:`. Costs about $0.50 and two minutes per run (capped at
+# acts on `Replace me:`. Costs about $0.50 ($0.65 with
+# --worktree) and two minutes per run (capped at
 # $1.50), so it refuses to start without --yes.
 #
 #   tools/live-check-keeper.sh --yes
