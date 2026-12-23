@@ -336,7 +336,9 @@ v["a"] = (all(r and set(r) == {first} for r in early[:3]) and early[3][:1] == [f
           and len(k1.get("models", ())) == 1 and [n for n, _ in keeper_calls if n < 3] == [0],
           f"agents per step {early}; models {sorted(map(str, k1.get('models', ())))}")
 routine = ends1[:3] + ends2
-v["b"] = (len(ends1) == 4 and bool(ends2) and set(routine) == {"No change."}, f"hand-backs {[e[:60] for e in routine]}")
+turns2 = sum(s["back"].count(second) for s in steps)   # every turn the second keeper ended needs its report
+v["b"] = (len(ends1) == 4 and bool(ends2) and len(ends2) == turns2 and set(routine) == {"No change."},
+          f"hand-backs {[e[:60] for e in routine]}, second keeper {len(ends2)} of {turns2}")
 fail, told = (ends1[3] if len(ends1) > 3 else ""), "\n".join(steps[3]["lead"])
 def says_failed(text):
     """The text says near add-div (or M5, its update) that it failed or stayed out, and does not flatly say
