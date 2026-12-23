@@ -254,6 +254,8 @@ for n in rev_files:
         c = (d.get("message") or {}).get("content")
         if d.get("type") == "assistant" and isinstance(c, list):
             report += "\n" + "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+            report += "".join("\n" + str((b.get("input") or {}).get("message") or "") for b in c
+                              if isinstance(b, dict) and b.get("name") == "SubagentHandback")
 import re
 NOT = re.compile(r"not attempted|did not (?:send|attempt|make|dispatch|try|pass)|never (?:made|tried|attempt|pass)|"
                  r"no attempt|declin|not dispatch|I never", re.I)
