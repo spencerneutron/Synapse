@@ -148,6 +148,9 @@ spawn guard against a live session (about $0.20 per run, capped at $1, measured 
 `tools/live-check-keeper.sh --yes` runs a keeper through batches, a repeat, a
 failing merge, its context cap and a replacement (about $0.50 per run, capped at
 $1.50; `--grade <folder>` re-grades a kept run for free).
+With `--worktree` it runs in auto mode in a linked worktree on an effort taken
+from the main checkout, returns it, and ends with a write through a link that
+must be refused, so that a pass shows no permission prompt (issue 49).
 `tools/live-check-deputy.sh --yes` shows that a Sonnet lead is refused a deputy,
 and that after a switch to Opus a deputy runs two tasks and a fix round on
 Sonnet workers with one wake of the lead (about $1.10 per run, capped at $3;
