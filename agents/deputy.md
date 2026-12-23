@@ -131,7 +131,7 @@ in it any failure you worked around and any choice you made between
 conflicting sources. When you did what was asked, say so in one line. With
 none of these, write only `No change.`
 
-For you, a milestone is a point the brief names, or a result that changes
+For you, a milestone is one the brief names, or a result that changes
 what the lead does next. A finished task, a failure you are still fixing and a
 replaced worker are routine: they go into the state file, even if the lead wrote
 "report briefly" or "keep me posted"; only a direct question gets an answer.

@@ -139,6 +139,7 @@ COUNTED_BASH = [
     "python3 - <<'E'\nd='.claude-work/x/'\nopen('Contributing.md','w'); open(d+'PLAN.md','a')\nE",
     f"python3 - <<'E'\nimport shutil\nshutil.rmtree('build'); open('{PLAN}')\nE",
     f"python3 - <<'E'\nimport os\nos.remove('a'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport os\nos.rmdir('build'); open('{PLAN}')\nE",
     f"python3 - <<'E'\nimport pytest\npytest.main(['-q']); open('{PLAN}')\nE",
     f"python3 - <<'E'\nimport urllib.request\nopen('{PLAN}')\nE",
     f"python3 - <<'E'\nimport requests\nrequests.post(u); open('{PLAN}')\nE",

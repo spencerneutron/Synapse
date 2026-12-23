@@ -15,9 +15,9 @@ with `claude plugin update synapse@synapse` and start new sessions.
   `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` overrides it. The other roles keep the
   default.
 - **Reports to a lead have a size.** The reporting contract now says five lines
-  or fewer, 600 characters in all; the size never drops a failure or a question.
-  The deputy keeps the detail of its deliverable in the state file and has an
-  example of the size.
+  or fewer, 600 characters in all. For the keeper and the deputy, the size never
+  drops a failure or a question. The deputy keeps the detail of its deliverable
+  in the state file and has an example of the size.
 - **An unanswered question goes before the wait.** While work goes on, a
   question the user has not answered comes first in the message, then the line
   that names what is waited for. A routine hand-in still gets only `No change.`
