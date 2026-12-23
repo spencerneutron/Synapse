@@ -284,14 +284,14 @@ class SyncTests(TakeBase):
             (copy / "NOTES.md").write_bytes(b"first %d" % after)
             real, count = effort._write_bytes, []
 
-            def dying(path, data):
+            def dying(path, data, mode=None):
                 if self.src in path.parents:
                     if len(count) == after:
                         raise KeyboardInterrupt
                     count.append(path)
                 elif path.name == ".base.json" and b'"pending"' not in data:
                     raise KeyboardInterrupt
-                real(path, data)
+                real(path, data, mode)
 
             with mock.patch.object(effort, "_write_bytes", dying), self.assertRaises(KeyboardInterrupt):
                 effort_take.sync(self.wt, "alpha")
@@ -322,6 +322,202 @@ class SyncTests(TakeBase):
         self.assertEqual(self.end("s1").returncode, 0)
         self.assertEqual((self.src / "NOTES.md").read_bytes(), b"theirs")
         self.assertIn("SYNC CONFLICT on alpha", effort.index_text(self.proj))
+
+
+class ReviewTests(TakeBase):
+    """One test or more per finding of the review of 69304a7."""
+
+    def test_printed_conflict_steps_work_for_execution(self):
+        copy = self.taken()
+        with (copy / "EXECUTION.md").open("ab") as f:
+            f.write(b"mine\n")
+        (copy / "NOTES.md").write_bytes(b"my notes\n")
+        self.assertEqual(self.stamp(cwd=self.proj).returncode, 0)   # the source stamps after the take
+        r = self.stamp()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Checkpoint stamped", r.stdout)
+        self.assertIn("EXECUTION.md", r.stderr)
+        self.assertIn("`synapse checkpoint --stamp --effort alpha` again", r.stderr)
+        mine = (copy / "EXECUTION.md").read_bytes()
+        (copy / "EXECUTION.md").write_bytes((self.src / "EXECUTION.md").read_bytes())
+        r = self.stamp()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.src / "EXECUTION.md").read_bytes(), (copy / "EXECUTION.md").read_bytes())
+        self.assertEqual((self.src / "NOTES.md").read_bytes(), b"my notes\n")
+        (copy / "EXECUTION.md").write_bytes(mine)
+        self.assertEqual(self.stamp().returncode, 0)
+        self.assertIn(b"mine", (self.src / "EXECUTION.md").read_bytes())
+
+    def test_deleted_on_both_sides_is_forgotten(self):
+        copy = self.taken()
+        (self.src / "NOTES.md").unlink()
+        (copy / "NOTES.md").unlink()
+        out = effort_take.sync(self.wt, "alpha")
+        self.assertEqual((out["state"], out["kept"]), ("ok", []))
+        (copy / "NOTES.md").write_bytes(b"again")
+        out = effort_take.sync(self.wt, "alpha")
+        self.assertEqual((out["state"], out["written"]), ("ok", ["NOTES.md"]))
+
+    def move_away(self, path, name):
+        outside = self.proj.parent / name
+        os.rename(path, outside)
+        self.symlink(outside, path)
+        return outside
+
+    def test_linked_source_claude_work_is_refused(self):
+        outside = self.move_away(self.proj / ".claude-work", "elsewhere")
+        r = self.take()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("is a link or leads out", r.stderr)
+        self.assertFalse((outside / "efforts" / "alpha" / "effort.json").read_text().count("in_use_by"))
+
+    def test_source_folder_linked_after_the_take_is_not_written(self):
+        copy = self.taken()
+        (copy / "NOTES.md").write_bytes(b"mine")
+        outside = self.move_away(self.src, "moved-effort")
+        before = self.tree(outside), self.tree(copy)
+        self.assertEqual(effort_take.sync(self.wt, "alpha")["state"], "linked")
+        for args in (("return", "alpha"), ("done", "alpha")):
+            r = self.cli(*args, cwd=self.wt)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("a link or leads out", r.stderr)
+        self.assertEqual((self.tree(outside), self.tree(copy)), before)
+
+    def test_unreadable_copy_file_never_writes_through_a_source_link(self):
+        copy = self.taken()
+        outside = self.move_away(self.src / "sub dir", "linked-sub")
+        note = copy / "sub dir" / "a note.md"
+        note.write_bytes(b"unreadable")
+        real = effort_take._state
+
+        def state(folder, rel):
+            return "?" if folder == copy and rel == "sub dir/a note.md" else real(folder, rel)
+
+        with mock.patch.object(effort_take, "_state", state):
+            out = effort_take.sync(self.wt, "alpha")
+        self.assertEqual((out["state"], out["unreadable"]), ("ok", ["sub dir/a note.md"]))
+        self.assertNotIn(b'"?"', paths.effort_base(copy).read_bytes())
+        note.write_bytes(b"readable again")
+        self.assertEqual(effort_take.sync(self.wt, "alpha")["state"], "conflict")
+        self.assertEqual((outside / "a note.md").read_bytes(), b"one\r\ntwo\r\n")
+
+    def test_moved_source_checkout_is_found_by_the_take(self):
+        copy = self.taken()
+        moved = self.proj.parent / "renamed"
+        os.rename(self.proj, moved)
+        admin = next((moved / ".git" / "worktrees").iterdir())
+        (self.wt / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")   # git worktree repair
+        (copy / "NOTES.md").write_bytes(b"after the move")
+        r = self.stamp()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("synced to renamed", r.stdout)
+        src = paths.effort_dir(moved, "alpha")
+        self.assertEqual((src / "NOTES.md").read_bytes(), b"after the move")
+        self.assertEqual(Path(effort.read(self.wt, "alpha")["taken_from"]["path"]), moved)
+
+    def test_moved_worktree_still_holds_the_source(self):
+        self.taken()
+        moved = self.proj.parent / "moved tree"
+        os.rename(self.wt, moved)
+        admin = next((self.proj / ".git" / "worktrees").iterdir())
+        (admin / "gitdir").write_text(str(moved / ".git") + "\n", encoding="utf-8")
+        self.assertIn("in use in moved tree", effort.index_text(self.proj))
+        (paths.effort_dir(moved, "alpha") / "NOTES.md").write_bytes(b"moved")
+        self.assertEqual(self.stamp(cwd=moved).returncode, 0)
+        self.assertEqual((self.src / "NOTES.md").read_bytes(), b"moved")
+        self.assertEqual(Path(self.meta("alpha")["in_use_by"]["path"]), moved)
+
+    def test_source_change_during_take_aborts_it(self):
+        real = effort_take._copy
+
+        def copy_then_park(source, dest):
+            result = real(source, dest)
+            effort.write(self.proj, "alpha", {**self.meta("alpha"), "status": "parked"})
+            return result
+
+        with mock.patch.object(effort_take, "_copy", copy_then_park), \
+                self.assertRaisesRegex(effort.EffortError, "changed in proj while"):
+            effort_take.take(self.wt, "alpha", None)
+        self.assertEqual(self.meta("alpha")["status"], "parked")
+        self.assertNotIn("in_use_by", self.meta("alpha"))
+        self.assertFalse(paths.effort_dir(self.wt, "alpha").exists())
+
+    def test_take_killed_around_the_rename_is_never_stuck(self):
+        real = os.rename
+        for after in (False, True):
+            def dying(a, b, after=after):
+                if Path(a).name.startswith(".take-"):
+                    if after:
+                        real(a, b)
+                    raise KeyboardInterrupt
+                real(a, b)
+
+            with self.subTest(after=after):
+                with mock.patch.object(os, "rename", dying), mock.patch.object(shutil, "rmtree"), \
+                        self.assertRaises(KeyboardInterrupt):
+                    effort_take.take(self.wt, "alpha", None)
+                if not paths.effort_dir(self.wt, "alpha").exists():
+                    self.assertIsNone(effort_take.holder(self.proj, "alpha", self.meta("alpha")))
+                    self.taken()
+                self.assertEqual(effort_take.sync(self.wt, "alpha")["state"], "ok")
+                self.assertEqual(self.cli("return", "alpha", cwd=self.wt).returncode, 0)
+
+    def test_conflict_line_goes_with_the_worktree(self):
+        copy = self.taken()
+        (copy / "NOTES.md").write_bytes(b"mine")
+        (self.src / "NOTES.md").write_bytes(b"theirs")
+        effort_take.sync(self.wt, "alpha")
+        self.assertIn("SYNC CONFLICT", effort.index_text(self.proj))
+        shutil.rmtree(self.wt)
+        self.assertNotIn("SYNC CONFLICT", effort.index_text(self.proj))
+
+    def test_slow_session_end_sync_is_named_until_it_finishes(self):
+        copy = self.taken()
+        (copy / "NOTES.md").write_bytes(b"mine")
+        out = effort_take.sync(self.wt, "alpha", budget_s=-1)
+        self.assertEqual(out["state"], "slow")
+        self.assertEqual((self.src / "NOTES.md").read_bytes(), b"notes\n")
+        for root in (self.wt, self.proj):
+            self.assertIn("SYNC NOT FINISHED on alpha from work tree to proj; in work tree run "
+                          "`synapse checkpoint --stamp --effort alpha`.", effort.index_text(root))
+        self.assertEqual(self.stamp().returncode, 0)
+        self.assertNotIn("SYNC NOT", effort.index_text(self.proj))
+
+    def test_time_limit_stops_the_hashing(self):
+        self.taken()
+        with mock.patch.object(effort_take, "_state") as state:
+            self.assertEqual(effort_take.sync(self.wt, "alpha", budget_s=-1)["state"], "slow")
+        state.assert_not_called()
+
+    def test_archive_runs_before_the_sync(self):
+        self.assertEqual(self.take(sid="s1").returncode, 0)
+        import archive
+        seen = []
+        with mock.patch.object(effort_take, "sync_quiet", lambda *a: seen.append(
+                len(list(self.archive_dir().glob("EXECUTION_*.md"))))):
+            old = os.getcwd()
+            try:
+                archive.auto_archive({"session_id": "s1", "cwd": str(self.wt), "reason": "exit"})
+            finally:
+                os.chdir(old)
+        self.assertEqual(seen, [1])
+
+    @unittest.skipIf(os.name == "nt", "no POSIX modes")
+    def test_file_modes_are_kept(self):
+        copy = self.taken()
+        os.chmod(self.src / "NOTES.md", 0o600)
+        (copy / "NOTES.md").write_bytes(b"mine")
+        (copy / "run.sh").write_bytes(b"#!/bin/sh\n")
+        os.chmod(copy / "run.sh", 0o755)
+        self.assertEqual(effort_take.sync(self.wt, "alpha")["state"], "ok")
+        self.assertEqual((self.src / "NOTES.md").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.src / "run.sh").stat().st_mode & 0o777, 0o755)
+
+    def test_scratch_folder_does_not_hide_the_hint(self):
+        (self.wt / ".claude-work" / ".tmp").mkdir(parents=True)
+        self.assertIn("- proj: alpha", effort.fresh_index_text(self.wt))
+        (self.wt / ".claude-work" / "current").mkdir()
+        self.assertEqual(effort.fresh_index_text(self.wt), "")
 
 
 class ReturnAndCloseTests(TakeBase):

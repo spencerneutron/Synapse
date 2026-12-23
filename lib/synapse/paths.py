@@ -444,6 +444,11 @@ def take_conflict(take_id: str) -> Path:
     return home() / "state" / f"take-conflict-{_safe_id(take_id)}.json"
 
 
+def take_unfinished(take_id: str) -> Path:
+    """A session-end sync of a taken copy that has not finished."""
+    return home() / "state" / f"take-unfinished-{_safe_id(take_id)}.json"
+
+
 def effort_claim(root, slug: str) -> Path:
     """The claim a close holds while it runs (created with O_EXCL)."""
     return effort_dir(root, slug) / ".closing"

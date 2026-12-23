@@ -134,36 +134,64 @@ def base_of(root, slug: str, meta: dict) -> dict | None:
     return base
 
 
+def _holds(checkout, slug: str, take_id) -> bool:
+    """`checkout` has the open copy with this take id."""
+    copy = effort.read(checkout, slug)
+    return bool(copy and take_id and copy.get("status") in paths.EFFORT_OPEN
+                and _dict(copy.get("taken_from")).get("id") == take_id)
+
+
 def holder(root, slug: str, meta: dict) -> dict | None:
-    """The `in_use_by` mark of a source effort in `root`, while the checkout it
-    names is another one and still has the open copy with that take id."""
+    """The `in_use_by` mark of a source effort in `root`, while another checkout
+    has the open copy with that take id. A holder that was moved is found by
+    that id, and the mark returned names where it is now."""
     u = _dict(meta.get("in_use_by"))
     p = u.get("path")
+    if not p:
+        return None
     try:
-        if not p or not _exists(p) or paths.same_path(p, root):
-            return None
+        if _exists(p):
+            if paths.same_path(p, root):
+                return None
+            if _holds(p, slug, u.get("id")):
+                return u
+            # there but unreadable for now: still in use
+            if effort.read(p, slug) is None and paths.effort_dir(p, slug).is_dir():
+                return u
+        for s in paths.sibling_roots(root):
+            if _holds(s, slug, u.get("id")):
+                return {**u, "name": s.name, "path": str(s)}
     except OSError:
         return None
-    copy = effort.read(p, slug)
-    if copy is None:   # deleted: free. There but unreadable for now: still in use
-        return u if paths.effort_dir(p, slug).is_dir() else None
-    if copy.get("status") not in paths.EFFORT_OPEN or _dict(copy.get("taken_from")).get("id") != u.get("id"):
-        return None
-    return u
+    return None
+
+
+def _source_inside(src, slug: str) -> bool:
+    """The source's effort folder really lies inside its checkout: no link leads to it."""
+    folder = paths.effort_dir(src, slug)
+    return not _is_link(folder) and _inside(folder, src)
 
 
 def source_of(root, slug: str, meta: dict) -> tuple[str, Path | None, dict | None]:
     """For a copy: ("ok", source root, source meta), ("gone", ...) when no other
-    checkout has the open effort any more, or ("released", ...) when the source
-    is no longer in use by this copy."""
+    checkout has the open effort any more, ("linked", ...) when the source's
+    folder is a link or leads out of its checkout, or ("released", ...) when the
+    source is no longer in use by this copy. A source checkout that was moved is
+    found by the take id."""
     t = _dict(meta.get("taken_from"))
-    src = next((s for s in paths.sibling_roots(root) if paths.same_path(s, t.get("path", ""))), None)
+    sibs = paths.sibling_roots(root)
+    src = next((s for s in sibs if paths.same_path(s, t.get("path", ""))), None)
+    if src is None:
+        src = next((s for s in sibs
+                    if _dict(_dict(effort.read(s, slug)).get("in_use_by")).get("id") == t.get("id")), None)
     if src is None:
         return "gone", None, None
     smeta = effort.read(src, slug)
     if (not smeta or smeta.get("status") not in paths.EFFORT_OPEN
             or paths.same_path(paths.effort_dir(src, slug), paths.effort_dir(root, slug))):
         return "gone", None, None
+    if not _source_inside(src, slug):
+        return "linked", src, smeta
     u = _dict(smeta.get("in_use_by"))
     if u.get("id") != t.get("id"):
         return "released", src, smeta
@@ -175,34 +203,54 @@ def source_of(root, slug: str, meta: dict) -> tuple[str, Path | None, dict | Non
 
 # ---- conflicts -------------------------------------------------------------
 
-def _clear_conflict(take_id: str) -> None:
+def _clear(marker: Path) -> None:
     try:
-        paths.take_conflict(take_id).unlink()
+        marker.unlink()
     except OSError:
         pass
 
 
-def _mark_conflict(root, slug: str, meta: dict, files: list[str]) -> None:
-    t = meta["taken_from"]
-    f = paths.take_conflict(t["id"])
-    f.parent.mkdir(parents=True, exist_ok=True)
-    effort._write_text(f, json.dumps({"slug": slug, "source": t.get("name", ""),
-                                      "copy": Path(root).name, "files": files}))
+def _clear_conflict(take_id: str) -> None:
+    _clear(paths.take_conflict(take_id))
+    _clear(paths.take_unfinished(take_id))
 
 
-def conflict_lines(entries: list[dict]) -> list[str]:
-    """One index line per effort (source or copy) with an unresolved conflict."""
+def _mark(marker: Path, root, slug: str, meta: dict, **more) -> None:
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    effort._write_text(marker, json.dumps({"slug": slug, "source": meta["taken_from"].get("name", ""),
+                                           "copy": Path(root).name, **more}))
+
+
+def expect_sync(root, slug: str) -> None:
+    """Leave the "did not finish" marker before a sync that may be cut off; the
+    sync that completes removes it."""
+    meta = effort.read(root, slug)
+    if meta and base_of(root, slug, meta):
+        _mark(paths.take_unfinished(meta["taken_from"]["id"]), root, slug, meta)
+
+
+def conflict_lines(root, entries: list[dict]) -> list[str]:
+    """One index line per effort (source or copy) with an unresolved conflict or
+    an unfinished sync. In the source, only while the holder still has the copy."""
     out = []
     for e in entries:
-        take_id = _dict(e.get("taken_from")).get("id") or _dict(e.get("in_use_by")).get("id")
+        copy_id = _dict(e.get("taken_from")).get("id")
+        take_id = copy_id or _dict(e.get("in_use_by")).get("id")
         if not isinstance(take_id, str) or not paths._safe_id(take_id):
             continue
-        c = paths._json_dict(paths.take_conflict(take_id))
-        if c:
+        conflict = paths._json_dict(paths.take_conflict(take_id))
+        slow = paths._json_dict(paths.take_unfinished(take_id))
+        c = conflict or slow
+        if not c or (not copy_id and not holder(root, e["slug"], e)):
+            continue
+        how = f"`synapse checkpoint --stamp --effort {e['slug']}`"
+        if conflict:
             files = effort._clip(", ".join(str(x) for x in c.get("files") or []), 120)
             out.append(f"- SYNC CONFLICT on {e['slug']} between {c.get('copy')} and {c.get('source')} "
-                       f"({files}); nothing was written. In {c.get('copy')} run "
-                       f"`synapse checkpoint --stamp --effort {e['slug']}` for what to do.")
+                       f"({files}); nothing was written. In {c.get('copy')} run {how} for what to do.")
+        else:
+            out.append(f"- SYNC NOT FINISHED on {e['slug']} from {c.get('copy')} to {c.get('source')}; "
+                       f"in {c.get('copy')} run {how}.")
     return out
 
 
@@ -230,6 +278,13 @@ def _recover(here: Path, there: Path, base: dict, smeta: dict) -> dict:
     return base
 
 
+def _mode(path: Path) -> int | None:
+    try:
+        return stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        return None
+
+
 def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) -> dict:
     """Write what changed only in the copy back to its source. The result's
     "state" is "ordinary" (not a taken copy), "gone", "released", "busy" (the
@@ -237,14 +292,17 @@ def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) 
     "conflict" or "ok". With `closing`, a source with file changes of its own is
     "diverged" and nothing is written. Safe to kill at any point."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    out = {"state": "ordinary", "name": "", "written": [], "changed": [], "added": [],
-           "removed": [], "kept": [], "links": [], "conflicts": []}
+    late = lambda: deadline is not None and time.monotonic() > deadline  # noqa: E731
+    out = {"state": "ordinary", "name": "", "slug": slug, "written": [], "changed": [], "added": [],
+           "removed": [], "kept": [], "links": [], "unreadable": [], "conflicts": []}
     meta = effort.read(root, slug)
     base = base_of(root, slug, meta) if meta else None
     if base is None:
         return out
     t = meta["taken_from"]
     out["name"] = str(t.get("name") or "the source")
+    if budget_s is not None:
+        expect_sync(root, slug)
     state, src, smeta = source_of(root, slug, meta)
     if state != "ok":
         _clear_conflict(t["id"])
@@ -252,29 +310,42 @@ def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) 
     if _claimed(src, slug):
         return {**out, "state": "busy"}
     here, there = paths.effort_dir(root, slug), paths.effort_dir(src, slug)
+    if not paths.same_path(t["path"], src):   # the source checkout was moved
+        t.update(path=str(src), name=src.name)
+        out["name"] = src.name
+        effort.write(root, slug, meta)
+    mark = smeta["in_use_by"]
+    moved = not paths.same_path(mark.get("path", ""), root)   # this checkout was
     base = _recover(here, there, base, smeta)
 
     known = base["files"]
-    mine, new = {}, dict(known)
+    mine, new, agreed, gone = {}, dict(known), {}, []
     for rel, kind in _walk(here):
+        if late():
+            return {**out, "state": "slow"}
         if kind == "file":
             mine[rel] = _state(here, rel)
         elif kind == "link":
             out["links"].append(rel)
     writes = []   # (rel, the source state it was judged against)
     for rel in sorted(set(known) | set(mine)):
-        if deadline is not None and time.monotonic() > deadline:
+        if late():
             return {**out, "state": "slow"}
         was, c, s = known.get(rel), mine.get(rel), _state(there, rel)
-        if c is None:
+        if c is None and s is None:   # deleted on both sides: forget it
+            new.pop(rel, None)
+            gone.append(rel)
+        elif c is None:
             out["kept"].append(rel)
-            if s is not None and s != was:
+            if s != was:
                 out["changed"].append(rel)
+        elif c == OTHER:
+            out["unreadable"].append(rel)
         elif c == s:
-            new[rel] = c
+            new[rel] = agreed[rel] = c
         elif c == was:
             out["removed" if s is None else "changed"].append(rel)
-        elif s == was and c != OTHER:
+        elif s == was and s != OTHER:
             writes.append((rel, s))
             new[rel] = c
         else:
@@ -295,34 +366,52 @@ def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) 
 
     try:
         for rel, kind in _walk(there):
+            if late():
+                return {**out, "state": "slow"}
             if kind == "file" and rel not in known and rel not in mine:
                 out["added"].append(rel)
     except OSError:
         pass
 
     if out["conflicts"]:
-        _mark_conflict(root, slug, meta, out["conflicts"])
+        # what already matches counts as synced, so that resolving file by file holds
+        files = {rel: sha for rel, sha in {**known, **agreed}.items() if rel not in gone}
+        same = {**base_meta, **{k: v for k, v in new_meta.items() if meta.get(k, "") == smeta.get(k, "")}}
+        if files != known or same != base_meta:
+            _save_base(here, {**base, "files": files, "meta": same})
+        _mark(paths.take_conflict(t["id"]), root, slug, meta, files=out["conflicts"])
         return {**out, "state": "conflict"}
     theirs = [f for f in out["changed"] + out["added"] + out["removed"] if not f.startswith("effort.json (")]
     if closing and theirs:
         return {**out, "state": "diverged", "theirs": sorted(theirs)}
-    ready = [(rel, expected, (here / rel).read_bytes()) for rel, expected in writes]
+    ready = []
+    for rel, expected in writes:
+        if late():
+            return {**out, "state": "slow"}
+        ready.append((rel, expected, (here / rel).read_bytes()))
     if ready or changes:
         # said before writing, so that a sync killed midway is not read as a conflict
         _save_base(here, {**base, "pending": {"files": {rel: _sha(data) for rel, _, data in ready},
                                               "meta": changes}})
     for rel, expected, data in ready:
-        if deadline is not None and time.monotonic() > deadline:
+        if late():
             return {**out, "state": "slow"}
+        target = there / rel
+        if not _source_inside(src, slug) or not _inside(target.parent, src):
+            raise EffortError(f"{rel} in {out['name']} is now reached through a link; nothing written there")
         if _state(there, rel) != expected:
             raise EffortError(f"{rel} changed in {out['name']} during the sync; run it again")
-        target = there / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        effort._write_bytes(target, data)
+        effort._write_bytes(target, data, _mode(target) if expected else _mode(here / rel))
         new[rel] = _sha(data)
         out["written"].append(rel)
-    if changes:
-        effort.write(src, slug, {**(effort.read(src, slug) or smeta), **changes})
+    if changes or moved:
+        if not _source_inside(src, slug):
+            raise EffortError(f"the effort in {out['name']} is now reached through a link; nothing written there")
+        fresh = effort.read(src, slug) or smeta
+        if moved:
+            fresh["in_use_by"] = {**mark, "name": Path(root).name, "path": str(Path(root).resolve())}
+        effort.write(src, slug, {**fresh, **changes})
         out["written"] += [f"effort.json ({k})" for k in changes]
     if ready or changes or new != known or new_meta != base_meta:
         _save_base(here, {**base, "files": new, "meta": new_meta})
@@ -331,7 +420,8 @@ def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) 
 
 
 def sync_quiet(root, slug: str) -> None:
-    """The SessionEnd sync. Never raises; a conflict leaves its marker."""
+    """The SessionEnd sync. Never raises; a conflict, or a sync that did not
+    finish, leaves its marker."""
     try:
         sync(root, slug, budget_s=HOOK_BUDGET_S)
     except Exception:
@@ -345,21 +435,25 @@ def report(out: dict) -> list[str]:
         return [f"note: {name} no longer has this effort; nothing was synced"]
     if out["state"] == "released":
         return [f"note: the effort in {name} is no longer in use by this copy; nothing was synced"]
+    if out["state"] == "linked":
+        return [f"note: the effort folder in {name} is a link or leads out of that checkout; "
+                "nothing was synced"]
     if out["state"] == "busy":
         return [f"note: the effort in {name} is being closed; nothing was synced"]
     if out["state"] == "conflict":
         return [f"error: sync conflict with {name}; nothing was written. Changed on both sides: "
                 f"{', '.join(out['conflicts'])}",
-                f"To resolve: set your version aside, make this copy of each listed file match {name}'s "
-                "(for effort.json, the same value), run `synapse checkpoint --stamp` again, then redo "
-                "your changes here."]
+                f"To resolve: set your version aside (outside this effort folder), make this copy of "
+                f"each listed file match {name}'s (for effort.json, the same value), run "
+                f"`synapse checkpoint --stamp --effort {out['slug']}` again, then redo your changes here."]
     lines = [f"synced to {name}: {', '.join(out['written'])}" if out["written"]
              else f"nothing to sync to {name}"]
     for key, text in (("changed", f"changed in {name}, not pulled into this copy"),
                       ("added", f"new in {name}, not pulled into this copy"),
                       ("removed", f"deleted in {name}, not recreated"),
                       ("kept", f"deleted here, kept in {name}"),
-                      ("links", "links, not synced")):
+                      ("links", "links, not synced"),
+                      ("unreadable", "unreadable here, not synced")):
         if out[key]:
             lines.append(f"note: {text}: {', '.join(out[key])}")
     return lines
@@ -456,6 +550,9 @@ def take(root: Path, slug: str, wanted: str | None) -> tuple[str, list[str]]:
                                     for e in effort.all_efforts(root)):
         raise EffortError(f"effort {slug!r} already exists in this checkout (open or closed)")
     src, meta, name = _choose(root, slug, wanted)
+    if not _source_inside(src, slug):
+        raise EffortError(f"the effort folder in {name} is a link or leads out of that checkout; "
+                          "nothing taken")
     if base_of(src, slug, meta):
         state, origin, _ = source_of(src, slug, meta)
         if state == "ok" and not paths.same_path(origin, root):
@@ -476,7 +573,7 @@ def take(root: Path, slug: str, wanted: str | None) -> tuple[str, list[str]]:
     now = effort._iso(effort._now())
     take_id = uuid.uuid4().hex
     source = paths.effort_dir(src, slug)
-    tmp = paths.closed_dir(root) / f".take-{slug}-{os.getpid()}"   # aside: no scan reads it as an effort
+    tmp = paths.closed_dir(root) / f".take-{slug}-{take_id[:8]}"   # aside: no scan reads it as an effort
     copy_meta = {k: v for k, v in meta.items() if k != "in_use_by"}
     copy_meta.update(slug=slug, status="active", waiting_on="", reason="", updated=now,
                      taken_from={"id": take_id, "name": name, "path": str(src), "time": now})
@@ -486,12 +583,16 @@ def take(root: Path, slug: str, wanted: str | None) -> tuple[str, list[str]]:
         effort._write_text(paths.effort_meta(tmp), json.dumps(copy_meta, indent=2, ensure_ascii=False) + "\n")
         effort._write_text(paths.effort_base(tmp), json.dumps(
             {"id": take_id, "files": files, "meta": {k: meta.get(k, "") for k in FIELDS}}, indent=1) + "\n")
-        os.rename(tmp, dest)
+        if effort.read(src, slug) != meta or _claimed(src, slug) or not _source_inside(src, slug):
+            raise EffortError(f"{slug!r} changed in {name} while it was being copied; nothing changed, "
+                              "take it again")
+        # marked before the copy appears: a mark without a copy counts as free
+        effort.write(src, slug, {**meta, "in_use_by": {
+            "id": take_id, "name": Path(root).name, "path": str(Path(root).resolve()), "time": now}})
         try:
-            effort.write(src, slug, {**meta, "in_use_by": {
-                "id": take_id, "name": Path(root).name, "path": str(Path(root).resolve()), "time": now}})
+            os.rename(tmp, dest)
         except OSError:
-            os.rename(dest, tmp)
+            effort.write(src, slug, meta)
             raise
     except OSError as e:
         raise EffortError(f"could not take {slug!r}, nothing changed: {e}")
@@ -556,7 +657,7 @@ def close_copy(root, slug: str, status: str, reason: str) -> tuple[dict, list[st
         raise EffortError(f"{name} has changes of its own that closing here would leave out of the archive: "
                           f"{', '.join(synced['theirs'])}. Nothing changed; run `synapse effort return {slug}` "
                           f"here, then close the effort in {name}")
-    if synced["state"] in ("conflict", "busy"):
+    if synced["state"] in ("conflict", "busy", "linked"):
         raise EffortError("\n".join(report(synced)).split(": ", 1)[1])
     lines = report(synced)
     state, src, _ = source_of(root, slug, meta)
@@ -579,7 +680,7 @@ def close_copy(root, slug: str, status: str, reason: str) -> tuple[dict, list[st
                 data = plan.read_bytes()
                 new = effort.add_outcome(data, effort._outcome_line(status, reason, now))
                 if new != data:
-                    effort._write_bytes(plan, new)
+                    effort._write_bytes(plan, new, _mode(plan))
             lines.append(f"closed in {synced['name']} too")
         except (OSError, AttributeError) as e:
             lines.append(f"note: closed here, but not in {synced['name']}: {e}")
@@ -588,6 +689,7 @@ def close_copy(root, slug: str, status: str, reason: str) -> tuple[dict, list[st
             claim.unlink()
         except OSError:
             pass
-    effort.sweep_closed(src)
+    if _inside(paths.closed_dir(src), src):
+        effort.sweep_closed(src)
     _clear_conflict(meta["taken_from"]["id"])
     return out, lines

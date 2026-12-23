@@ -418,7 +418,7 @@ def digest_line(paths) -> str:
 def effort_start(paths, sid: str, data: dict) -> str:
     """SessionStart: claim a /clear handoff, bind an unbound session to the only open
     effort (effort.auto_bind, never over an existing binding), then the index. A checkout
-    with no .claude-work gets only the other checkouts' efforts. Never raises."""
+    with no planning folder gets only the other checkouts' efforts. Never raises."""
     try:
         cwd = data.get("cwd")
         if not isinstance(cwd, str) or not cwd:

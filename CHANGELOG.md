@@ -21,8 +21,12 @@ copied between checkouts instead. Update with
   effort is in use elsewhere. A checkout with no `.claude-work` lists the other
   checkouts' open efforts at session start and in `synapse effort list`.
   **Limits:** when a file changed on both sides, nothing is written and the files
-  are listed. Planning files are git-ignored, so deleting a worktree before the
-  return loses what was not synced.
+  are listed. The session-end sync covers only the effort the session is on and
+  has a time limit, and planning files are git-ignored: run
+  `synapse effort return` before deleting a worktree, which is the reliable way.
+  A taken copy whose `effort.json` is missing is not synced or returned, and
+  worktrees made with `git worktree add --relative-paths` are not found as other
+  checkouts.
 - **`synapse doctor`** warns when `.claude-work`, or `current/` or `efforts/` in
   it, is a symlink or a Windows junction, or leads out of the checkout.
 - `--auto` for `tools/live-check-keeper.sh` and `tools/live-check-deputy.sh`:

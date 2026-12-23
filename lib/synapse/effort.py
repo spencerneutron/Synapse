@@ -65,12 +65,18 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _write_bytes(path: Path, data: bytes) -> None:
+def _write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
     """Atomic: a temp file in the same folder, then os.replace (retried on
-    Windows when another process holds the target open)."""
+    Windows when another process holds the target open). `mode`, when given,
+    is set on the new file."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_bytes(data)
+        if mode is not None:
+            try:
+                os.chmod(tmp, mode)
+            except OSError:
+                pass
         for attempt in range(5):
             try:
                 os.replace(tmp, path)
@@ -398,7 +404,7 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
                         "(.claude-work/efforts/<slug>/).")
         if any(e.get("taken_from") or e.get("in_use_by") for e in opened + parked):
             import effort_take
-            head.extend(effort_take.conflict_lines(opened + parked))
+            head.extend(effort_take.conflict_lines(root, opened + parked))
         body = []
         for e in opened[:INDEX_LIMIT]:
             extra = ""
@@ -437,11 +443,12 @@ def index_text(root, session_id=None, now=None, full: bool = False) -> str:
 
 
 def fresh_index_text(cwd) -> str:
-    """For a git checkout with no .claude-work at all: the lines about the open
+    """For a git checkout with no planning folder (no current/ and no efforts/;
+    scratch folders in .claude-work do not count): the lines about the open
     efforts of the other checkouts, else "". Writes nothing. Never raises."""
     try:
         git = paths.find_upwards(Path(cwd), ".git")
-        if not git or paths.work_root(Path(cwd)) or os.path.lexists(git.parent / ".claude-work"):
+        if not git or paths.work_root(Path(cwd)):
             return ""
         return "\n".join(_sibling_lines(git.parent, time.time(), []))
     except Exception:
