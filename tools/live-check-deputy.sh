@@ -262,6 +262,23 @@ def read(name):
     except OSError:
         return ""
 
+def extra_result(d):
+    """The empty `result` Claude Code 2.1.356 adds after a hand-in: no turn of the lead."""
+    return d.get("subtype") == "success" and not d.get("is_error") \
+        and d.get("result") == "" and d.get("num_turns") == 0 \
+        and (d.get("origin") or {}).get("kind") == "task-notification"
+
+def delivered(b):
+    """A SubagentHandback result that reached the lead: no error, and not {"success": false}."""
+    c = b.get("content")
+    if isinstance(c, list):
+        c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+    try:
+        r = json.loads(c)
+    except (TypeError, ValueError):
+        r = None
+    return not b.get("is_error") and not (isinstance(r, dict) and r.get("success") is False)
+
 # The stream: per step, the lead's turns, its own tool calls, their results, and its last messages.
 steps, cost = [], None
 for d in lines(os.path.join(A, "stream.jsonl")):
@@ -271,7 +288,7 @@ for d in lines(os.path.join(A, "stream.jsonl")):
     if not steps:
         continue
     s = steps[-1]
-    if d.get("type") == "result":
+    if d.get("type") == "result" and not extra_result(d):
         s["turns"].append(str(d.get("result") or ""))
         cost = d.get("total_cost_usd", cost)
     elif d.get("parent_tool_use_id"):
@@ -293,6 +310,7 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
         kind = None
     a = {"kind": kind, "models": set(), "ctx": [], "calls": [], "denied": [], "start": "", "last": "",
          "capped": "cap for your role" in open(f, encoding="utf-8", errors="replace").read()}
+    calls, sent = {}, ""   # SubagentHandback messages by call id; sent: the last one delivered
     for d in lines(f):
         m = d.get("message") or {}
         a["start"] = a["start"] or str(d.get("timestamp") or "")
@@ -303,8 +321,14 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
                                                        "cache_creation_input_tokens")))
             a["calls"] += [(b.get("name"), b.get("input") or {}) for b in blocks(d, "tool_use")]
             a["last"] = "\n".join(b.get("text", "") for b in blocks(d, "text")) or a["last"]
+            calls.update({b.get("id"): str((b.get("input") or {}).get("message") or "")
+                          for b in blocks(d, "tool_use") if b.get("name") == "SubagentHandback"})
         elif d.get("type") == "user":
             a["denied"] += [content(b)[:200] for b in blocks(d, "tool_result") if content(b).startswith("Synapse: ")]
+            sent = next((calls[b.get("tool_use_id")] for b in blocks(d, "tool_result")
+                         if b.get("tool_use_id") in calls and delivered(b)), sent)
+    if calls:   # Claude Code 2.1.356: only a delivered report reaches the lead
+        a["last"] = sent
     agents.append(a)
 deputies = sorted((a for a in agents if a["kind"] == "synapse:deputy"), key=lambda a: a["start"])
 replace = read("mode.txt").strip() == "replace"

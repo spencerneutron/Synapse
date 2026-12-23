@@ -242,6 +242,23 @@ def text_of(d):
         return c
     return "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
 
+def extra_result(d):
+    """The empty `result` Claude Code 2.1.356 adds after a hand-in: no turn of the lead."""
+    return d.get("subtype") == "success" and not d.get("is_error") \
+        and d.get("result") == "" and d.get("num_turns") == 0 \
+        and (d.get("origin") or {}).get("kind") == "task-notification"
+
+def delivered(b):
+    """A SubagentHandback result that reached the lead: no error, and not {"success": false}."""
+    c = b.get("content")
+    if isinstance(c, list):
+        c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+    try:
+        r = json.loads(c)
+    except (TypeError, ValueError):
+        r = None
+    return not b.get("is_error") and not (isinstance(r, dict) and r.get("success") is False)
+
 # The stream: per step, the lead's turns and last messages, the agents that ran, their hand-backs.
 steps, cost, blocks, keeper_calls = [], None, 0, []
 for d in lines(os.path.join(A, "stream.jsonl")):
@@ -251,7 +268,7 @@ for d in lines(os.path.join(A, "stream.jsonl")):
     if not steps:
         continue
     s = steps[-1]
-    if d.get("type") == "result":
+    if d.get("type") == "result" and not extra_result(d):
         s["turns"] += 1
         s["lead"].append(str(d.get("result") or ""))
         cost = d.get("total_cost_usd", cost)
@@ -267,11 +284,12 @@ for d in lines(os.path.join(A, "stream.jsonl")):
 done_steps = len(steps)
 steps += [{"turns": 0, "lead": [], "ran": [], "back": []} for _ in range(5 - len(steps))]
 
-# Each agent's transcript: models, context, and the last text of every turn it ended.
+# Each agent's transcript: models, context, and its hand-backs: the SubagentHandback messages that were
+# delivered (Claude Code 2.1.356); for an agent that never calls it, the last text of every turn it ended.
 agents = {}
 for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
     a = {"models": set(), "ctx": [], "ends": [], "raw": open(f, encoding="utf-8", errors="replace").read(), "uses": [], "results": {}}
-    last = None
+    last, calls, sent = None, {}, []   # calls: SubagentHandback messages; sent: those delivered
     for d in lines(f):
         m = d.get("message") or {}
         if d.get("type") == "assistant":
@@ -282,6 +300,8 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
             kinds = [b.get("type") for b in m.get("content") or [] if isinstance(b, dict)]
             a["uses"] += [[b.get("name"), json.dumps(b.get("input")), b.get("id")] for b in m.get("content") or []
                           if isinstance(b, dict) and b.get("type") == "tool_use"]
+            calls.update({b.get("id"): str((b.get("input") or {}).get("message") or "") for b in m.get("content") or []
+                          if isinstance(b, dict) and b.get("name") == "SubagentHandback"})
             if "text" in kinds:
                 last = text_of(d).strip()
             if "tool_use" in kinds:
@@ -292,10 +312,14 @@ for f in sorted(glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl"))):
                     c = b.get("content")
                     a["results"][b.get("tool_use_id")] = c if isinstance(c, str) else "\n".join(
                         x.get("text", "") for x in c or [] if isinstance(x, dict))
+                    if b.get("tool_use_id") in calls and delivered(b):
+                        sent.append(calls[b.get("tool_use_id")].strip())
         if d.get("type") == "user" and text_of(d) and last is not None:
             a["ends"].append(last); last = None
     if last is not None:
         a["ends"].append(last)
+    if calls:   # it has the tool, so its plain text reaches nobody
+        a["ends"] = sent
     a["uses"] = [(name, arg, a["results"].get(i, "")) for name, arg, i in a["uses"]]
     agents[os.path.basename(f)[6:-6]] = a
 for d in lines(os.path.join(A, "transcripts", "main.jsonl")):
@@ -312,7 +336,9 @@ v["a"] = (all(r and set(r) == {first} for r in early[:3]) and early[3][:1] == [f
           and len(k1.get("models", ())) == 1 and [n for n, _ in keeper_calls if n < 3] == [0],
           f"agents per step {early}; models {sorted(map(str, k1.get('models', ())))}")
 routine = ends1[:3] + ends2
-v["b"] = (len(ends1) == 4 and bool(ends2) and set(routine) == {"No change."}, f"hand-backs {[e[:60] for e in routine]}")
+turns2 = sum(s["back"].count(second) for s in steps)   # every turn the second keeper ended needs its report
+v["b"] = (len(ends1) == 4 and bool(ends2) and len(ends2) == turns2 and set(routine) == {"No change."},
+          f"hand-backs {[e[:60] for e in routine]}, second keeper {len(ends2)} of {turns2}")
 fail, told = (ends1[3] if len(ends1) > 3 else ""), "\n".join(steps[3]["lead"])
 def says_failed(text):
     """The text says near add-div (or M5, its update) that it failed or stayed out, and does not flatly say

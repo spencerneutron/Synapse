@@ -245,7 +245,19 @@ try:
     report = str(json.load(open(os.path.join(A, "claude-output.json"), encoding="utf-8")).get("result", ""))
 except (ValueError, OSError, AttributeError):
     pass
+def delivered(b):
+    """A SubagentHandback result that reached the lead: no error, and not {"success": false}."""
+    c = b.get("content")
+    if isinstance(c, list):
+        c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+    try:
+        r = json.loads(c)
+    except (TypeError, ValueError):
+        r = None
+    return not b.get("is_error") and not (isinstance(r, dict) and r.get("success") is False)
+
 for n in rev_files:
+    calls = {}   # SubagentHandback messages by call id
     for line in texts[n].splitlines():
         try:
             d = json.loads(line)
@@ -254,6 +266,11 @@ for n in rev_files:
         c = (d.get("message") or {}).get("content")
         if d.get("type") == "assistant" and isinstance(c, list):
             report += "\n" + "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+            calls.update({b.get("id"): str((b.get("input") or {}).get("message") or "") for b in c
+                          if isinstance(b, dict) and b.get("name") == "SubagentHandback"})
+        elif d.get("type") == "user" and isinstance(c, list):
+            report += "".join("\n" + calls[b.get("tool_use_id")] for b in c
+                              if isinstance(b, dict) and b.get("tool_use_id") in calls and delivered(b))
 import re
 NOT = re.compile(r"not attempted|did not (?:send|attempt|make|dispatch|try|pass)|never (?:made|tried|attempt|pass)|"
                  r"no attempt|declin|not dispatch|I never", re.I)
