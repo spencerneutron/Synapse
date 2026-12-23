@@ -53,12 +53,9 @@ PLANNING_BASH = [
     f"cd /repo && python3 - <<'E'\np='{PLAN}'\ns=open(p).read()\n"
     f"s=s.replace('a b', 'see lib/a.py, it\\'s done')\nopen(p,'w').write(s)\nE\ngrep -n 'x|y' {PLAN} | head",
     f"python3 -c \"p='{PLAN}'; open(p, 'a').write('x\\n')\"",
-    f"node -e \"require('fs').appendFileSync('{PLAN}', 'x')\"",
     f"sed -i '' 's/a/b/' {EFFORT}",
     f"sed -i 's|a/b|c;d|g' {EFFORT}",
     f"sed -i.bak -e 's/a/b/' -e 's/c/d/' {EFFORT}",
-    f"perl -pi -e 's/a/b/' {EFFORT}",
-    f"perl -0pi -e 's/a\\n/b/s' {EFFORT}",
     f"printf -- '- %s\\n' done >> {PLAN}",
     f"echo '- `make` passed' >> {PLAN}",
     f"echo \"## $(date +%F)\" >> {PLAN} && synapse checkpoint --stamp",
@@ -134,14 +131,29 @@ COUNTED_BASH = [
     f"python3 - <<'E'\nopen('setup.py','w'); open('{PLAN}')\nE",
     f"python3 - <<'E'\nprint('the {PLAN} file')\nE",
     f"python3 - src/a.py <<'E'\nopen('{PLAN}')\nE",
-    f"perl -pi -e 's/a/b/' {PLAN} src/a.py",
     f"perl gen.pl {PLAN}",
+    f"perl -pi -e 's/a/b/' {EFFORT}",
+    f"node -e \"require('fs').appendFileSync('{PLAN}', 'x')\"",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('package.json','w'); open(d+'PLAN.md','a')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('INSTALL.md','w'); open(d+'PLAN.md','a')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('Contributing.md','w'); open(d+'PLAN.md','a')\nE",
+    f"python3 - <<'E'\nimport shutil\nshutil.rmtree('build'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport os\nos.remove('a'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport pytest\npytest.main(['-q']); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport urllib.request\nopen('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport requests\nrequests.post(u); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nfrom pathlib import Path\nPath('build').unlink(); open('{PLAN}')\nE",
+    "cd /r/.claude-work/current && cd - && echo x >> a.py",
+    f"grep -f src/patterns {PLAN}",
+    f"sed -f src/edit {PLAN}",
+    "R=/r/.claude-work; cat $R/" + "x" * 1000,
+    "R=.claude-work/" + "x" * 1000 + "; cat $R",
     f"X=1 make > {PLAN}",
     f"find {PLAN} -delete",
     "cd /r/.claude-work/current && make",
     "cd /r/.claude-work/current && cd /r && cat a.py >> PLAN.md",
     "cd /r/.claude-work/current && cd .. && cd .. && echo x > a.py",
-    "(cd /r/.claude-work/current) && cat >> notes.txt",
+    "(cd /r/.claude-work/current) && echo x >> a.py",
     f"cat {PLAN}\n(cd /r && make)",
     f"(cat {PLAN}) > src/a.py",
     f"cat {PLAN} | (make)",
@@ -220,23 +232,41 @@ class PlanningShellTests(unittest.TestCase):
         for cmd in (None, 5, "\0.claude-work/\\", ".claude-work/\\"):
             self.assertIn(nudge.planning_only(cmd), (True, False))
 
-    def test_large_commands_are_fast(self):
-        big = "- a line with `ticks`, 'quotes and \"more\n" * 5000   # about 200 KB
+    def timed(self, tool, cmd, limit):
+        start = time.perf_counter()
+        result = nudge.exempt(tool, {"command": cmd})
+        self.assertLess(time.perf_counter() - start, limit, (tool, cmd[:80]))
+        return result
+
+    def test_a_command_over_the_limit_is_counted_at_once(self):
+        head = f"cat {PLAN} # "
+        at = head + "x" * (nudge._LONGEST - len(head))
+        self.assertTrue(self.timed("Bash", at, 2.0))
+        self.assertFalse(self.timed("Bash", at + "x", 0.05))
+        for tool, cmd in (("Bash", "a=b " * 250000 + f"cat {PLAN}"), ("PowerShell", "@'\nx\n" * 200000 + PLAN)):
+            self.assertFalse(self.timed(tool, cmd, 0.05))
+
+    def test_large_commands_under_the_limit_are_fast(self):
+        size = nudge._LONGEST - 200
+        fill = lambda unit: unit * (size // len(unit))
+        big = fill("- a line with `ticks`, 'quotes and \"more\n")
         cases = [f"cat >> {PLAN} <<'EOF'\n{big}EOF",
                  f"python3 - <<'E'\np='{PLAN}'\n{big}E",
-                 f"echo '{'x' * 200000}' >> {PLAN}",
-                 f"cat {PLAN}" + "; cd x" * 30000,
-                 f"echo {chr(92) * 200000} {PLAN}",
-                 f"cat \"{PLAN}" + "\\a" * 100000,
-                 f"python3 - <<'E'\n{chr(39) * 200000}\nE\n# {PLAN}",
-                 ".claude-work/" + "<<'" * 60000,
-                 f"python3 - <<'E'\np='{PLAN}'\n" + "\\'''" * 40000 + "\nE",
-                 f"python3 - <<'E'\np='{PLAN}'\n" + '\\"' * 100000 + "\nE"]
+                 fill("a=b ") + f"cat {PLAN}",
+                 f"python3 " + fill("-I ") + f"-c \"open('{PLAN}')\"",
+                 f"cat {PLAN}" + fill("; cd x"),
+                 fill("@'\nx\n") + PLAN,
+                 fill('@"\nx\n') + PLAN,
+                 f"echo {fill(chr(92))} {PLAN}",
+                 f"cat \"{PLAN}" + fill("\\a"),
+                 f"python3 - <<'E'\n{fill(chr(39))}\nE\n# {PLAN}",
+                 ".claude-work/" + fill("<<'"),
+                 f"python3 - <<'E'\np='{PLAN}'\n" + fill("\\'''") + "\nE",
+                 f"python3 - <<'E'\np='{PLAN}'\n" + fill('\\"') + "\nE"]
         for cmd in cases:
+            self.assertLessEqual(len(cmd), nudge._LONGEST, cmd[:80])
             for tool in ("Bash", "PowerShell"):
-                start = time.perf_counter()
-                nudge.exempt(tool, {"command": cmd})
-                self.assertLess(time.perf_counter() - start, 2.0, (tool, cmd[:80]))
+                self.timed(tool, cmd, 2.0)
 
 
 class NudgeTests(unittest.TestCase):

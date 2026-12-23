@@ -1,6 +1,7 @@
 """The role agents' contracts: frontmatter, models, tool limits, size, and that
 the core rules name every role."""
 
+import json
 import os
 import re
 import tempfile
@@ -234,6 +235,24 @@ class AgentTests(unittest.TestCase):
             if "eporting contract" in body:
                 with self.subTest(role=role):
                     self.assertEqual(contract(body), skill)
+
+    def test_an_unanswered_question_goes_before_the_wait_everywhere(self):
+        # core.md's copy: test_core_rules_keep_failures_and_questions_visible.
+        spec = json.loads((ROOT / "hooks" / "emission_patterns.json").read_text(encoding="utf-8"))
+        rule = next(d for d in spec["directive"] if d.startswith("Waiting on an agent:"))
+        self.assertIn("any unanswered question to the user first, then one line naming what you wait for", rule)
+        skill = " ".join((ROOT / "skills" / "emission-contract" / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("put any unanswered question to the user first, then one line naming what you wait for", skill)
+        self.assertIn("an unanswered question to the user goes first in each message that names a wait, "
+                      "before what you wait for; a routine hand-in still gets only `No change.`", skill)
+
+    def test_the_size_limit_drops_no_failure_or_question(self):
+        for role in ("keeper", "deputy"):
+            _, body = frontmatter(AGENTS / f"{role}.md")
+            with self.subTest(role=role):
+                text = " ".join(body.split())
+                self.assertIn("The size limit never drops a failure or a question, and does not count "
+                              "the `Replace me:` line.", text)
 
     def test_deputy_deliverable_example_has_the_size_it_asks_for(self):
         _, body = frontmatter(AGENTS / "deputy.md")

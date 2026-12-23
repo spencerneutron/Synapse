@@ -116,17 +116,18 @@ _BASH_TOKEN = re.compile(
     |(?P<word>(?:[^\s'"\\;|&<>()]|\\[^\n])+)|(?P<other>.)""", re.X | re.S)
 _PS_TOKEN = re.compile(
     r"""(?P<space>(?:[ \t\r]|`\r?\n)+)|(?P<comment>\#[^\n]*)
-    |(?P<here>@(?P<q>['"])\r?\n(?:.*?\n)??(?P=q)@)
+    |(?P<here>@(?P<q>['"])\r?\n(?:.*?\n)??(?P=q)@)|(?P<open>@['"]\r?\n)
     |(?P<single>'[^']*')|(?P<double>"[^"`]*(?:`.[^"`]*)*")
     |(?P<dup>[\d*]?>&\d)|(?P<redirect>[\d*]?>>?|<)
     |(?P<sep>&&|\|\||[;|\n])
     |(?P<word>[^\s'"`;|&<>()]+)|(?P<other>.)""", re.X | re.S)
 _DATE = re.compile(r"\$\(date(?: [^()`$;|&<>\n]*)?\)")
+_LONGEST = 64000   # a longer command is counted unread: some shapes take quadratic time
 _NOWHERE = {"/dev/null", "$null", "nul"}
 _HARMLESS = {"cd", "echo", "printf", "true", "date", "pwd", "synapse"}
 _FILTERS = {"cut", "tr"}   # in a pipe: they cannot write a file
 _PS_HARMLESS = {"set-location", "write-output", "write-host"}
-_FILE_TOOLS = {"cat", "head", "tail", "wc", "ls", "tee", "touch", "mkdir", "grep", "sed", "perl"}
+_FILE_TOOLS = {"cat", "head", "tail", "wc", "ls", "tee", "touch", "mkdir", "grep", "sed"}
 _PS_PATH = {"-path", "-literalpath", "-filepath"}
 _PS_VALUE = {"-value", "-encoding", "-tail", "-totalcount", "-head", "-pattern", "-context", "-inputobject"}
 _PS_SWITCH = {"-raw", "-nonewline", "-force", "-append", "-simplematch", "-casesensitive", "-noclobber"}
@@ -134,20 +135,21 @@ _PS_SWITCH = {"-raw", "-nonewline", "-force", "-append", "-simplematch", "-cases
 _PS_TOOLS = {"set-content": (0, 1), "sc": (0, 1), "add-content": (0, 1), "ac": (0, 1),
              "out-file": (0, 1), "tee-object": (0, 1), "get-content": (0, 9), "gc": (0, 9),
              "type": (0, 9), "select-string": (1, 9)}
-_INTERPRETER = re.compile(r"(?:python[\d.]*|py|node|perl)\Z")
-_SPAWNS = re.compile(r"subprocess|child_process|\bos\.(?:system|popen|exec|spawn)|\b(?:execSync|spawnSync)\b"
-                     r"|\b(?:system|qx)\s*[({]")
+_PYTHON = re.compile(r"(?:python[\d.]*|py)\Z")
+# Outside an inline script's strings and comments: signs of work that names no path.
+_OTHER_WORK = re.compile(r"\bos\.(?:system|popen|exec|spawn|remove|unlink|rmdir)|\.unlink\b"
+                         r"|\b(?:subprocess|shutil|pytest|urllib|requests)\b")
 # An unclosed quote runs to the end of its line (triple: of the text), so no start is retried.
 _STRINGS = re.compile(
     r"""(?P<comment>\#[^\n]*)
     |(?P<str>\"""[^"\\]*(?:(?:\\.?|"(?!""))[^"\\]*)*(?:\"""|\Z)
        |\'''[^'\\]*(?:(?:\\.?|'(?!''))[^'\\]*)*(?:\'''|\Z)
-       |"[^"\\\n]*(?:\\.?[^"\\\n]*)*"? |'[^'\\\n]*(?:\\.?[^'\\\n]*)*'? |`[^`\\]*(?:\\.?[^`\\]*)*`?)""", re.X | re.S)
+       |"[^"\\\n]*(?:\\.?[^"\\\n]*)*"? |'[^'\\\n]*(?:\\.?[^'\\\n]*)*'?)""", re.X | re.S)
 _PATHLIKE = re.compile(r"""(?:[A-Za-z]:[\\/]|(?:~|\.{1,2})?/[\w.-]|[\w.-]+/[\w.-])
     |.*\.(?:py|pyi|js|jsx|ts|tsx|md|json|jsonl|toml|ya?ml|txt|sh|ps1|html|css|go|rs|c|h|cpp|java|rb
            |sql|cfg|ini|lock|xml|csv)\Z""", re.X)
-# A file name without a folder that a script may hold beside its planning folder.
-_NOTE = re.compile(r"(?!(?:readme|changelog|claude|agents)\.)[^/\\]*\.(?:md|json|txt)\Z", re.I)
+# A .md name without a folder, which a script may hold beside its planning folder.
+_NOTE = re.compile(r"(?!(?:readme|changelog|claude|agents|install|contributing)\.)[^/\\]*\.md\Z", re.I)
 _ASSIGN = re.compile(r"([A-Za-z_]\w*)=(.*)\Z", re.S)
 _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|([A-Za-z_]\w*))")
 
@@ -184,7 +186,7 @@ def _parse(cmd: str, ps: bool):
     while pos < len(cmd):
         m = token.match(cmd, pos)
         kind, text, pos = m.lastgroup, m.group(), m.end()
-        if kind == "other" and (ps or text not in "()"):
+        if kind == "open" or kind == "other" and (ps or text not in "()"):
             return None
         if kind in ("word", "single", "double", "here"):
             quoted = kind != "word"
@@ -258,9 +260,9 @@ def _parse(cmd: str, ps: bool):
 
 
 def _script(code: str, args: list, cwd: str):
-    """The files of an inline script, or None when it may do other work. It must start no process,
-    touch a planning path or run in a planning folder, and every string literal that is a path
-    must lie in one (a bare .md, .json or .txt name may stand beside a folder string)."""
+    """The files of an inline Python script, or None when it may do other work: it shows a sign
+    of it (_OTHER_WORK), touches no planning path and runs in no planning folder, or holds a
+    string that is a path outside one (a bare .md name may stand beside a folder string)."""
     literals = []
 
     def take(m):
@@ -269,7 +271,7 @@ def _script(code: str, args: list, cwd: str):
             literals.append(m["str"][q:-q])
         return " "
 
-    if _SPAWNS.search(_STRINGS.sub(take, code)) or "child_process" in literals:
+    if _OTHER_WORK.search(_STRINGS.sub(take, code)):
         return None
     found = list(args)
     for text in literals:
@@ -320,43 +322,36 @@ def _files(name: str, command: dict, ps: bool, cwd: str):
     fed = command["piped"] or command["stdin"] is not None \
         or any(op.endswith("<") for op, _ in command["redirects"])
     texts = [w for w, _ in args]
-    if _INTERPRETER.match(name):
-        while name.startswith("py") and texts and re.match(r"-(?:[IBuEsSOqP]+|[XW])\Z", texts[0]):
-            texts = texts[2 if texts[0] in ("-X", "-W") else 1:]
-        flag = "-c" if name.startswith("py") else "-e"
-        if flag in texts:
-            i = texts.index(flag)
-            if i + 1 < len(texts) and (name != "perl" or not any(t.startswith("-") and "i" in t
-                                                                 for t in texts[:i])):
-                return _script(texts[i + 1], texts[:i] + texts[i + 2:], cwd) \
-                    if all(t.startswith("-") for t in texts[:i]) else None
+    if _PYTHON.match(name):
+        skip = 0
+        while skip < len(texts) and re.match(r"-(?:[IBuEsSOqP]+|[XW])\Z", texts[skip]):
+            skip += 2 if texts[skip] in ("-X", "-W") else 1
+        texts = texts[skip:]
+        if "-c" in texts:
+            i = texts.index("-c")
+            if i + 1 < len(texts) and all(t.startswith("-") for t in texts[:i]):
+                return _script(texts[i + 1], texts[:i] + texts[i + 2:], cwd)
         elif command["stdin"] is not None:
-            rest = texts[1:] if texts[:1] == ["-"] else texts
-            return _script(command["stdin"], rest, cwd)
-        if name != "perl":
-            return None
-    elif name not in _FILE_TOOLS:
+            return _script(command["stdin"], texts[1:] if texts[:1] == ["-"] else texts, cwd)
+        return None
+    if name not in _FILE_TOOLS:
         return None
     valued = {"head": ("-n", "-c"), "tail": ("-n", "-c"), "grep": ("-e", "-m", "-A", "-B", "-C"),
               "sed": ("-e",)}.get(name, ())
-    files, scripts, recursive, i = [], [], False, 0
+    files, scripted, recursive, i = [], False, False, 0
     while i < len(args):
         word, quoted = args[i]
         if word.startswith("-") and len(word) > 1:
             if name in ("grep", "sed") and word.startswith(("-f", "--file")):
                 return None
             recursive |= name == "grep" and (word == "--recursive" or bool(re.match(r"-\w*[rR]", word)))
-            perl_e = name == "perl" and re.match(r"-\w*[eE]\Z", word)
-            if word in valued or perl_e:
+            if word in valued:
                 i += 1
-                if word == "-e" or perl_e:
-                    scripts.append(args[i][0] if i < len(args) else "")
+                scripted |= word == "-e"
         elif word:   # not the empty suffix of BSD's `sed -i ''`
             files.append(word)
         i += 1
-    if name == "perl" and (not scripts or any(_SPAWNS.search(c) or "unlink" in c for c in scripts)):
-        return None
-    if name in ("grep", "sed") and not scripts:
+    if name in ("grep", "sed") and not scripted:
         files = files[1:]   # the pattern or the script
     if not files and (recursive or not (fed or (name == "tee"))):
         return None
@@ -367,9 +362,10 @@ def planning_only(cmd: str, ps: bool = False) -> bool:
     """True when a shell command only reads or writes planning files: every simple command in it
     is cd, echo, a literal assignment and the like, or a known file tool or inline script whose
     files all are planning files, with at least one planning file named. A literal `cd` and
-    assignment hold for the commands after them. In doubt, and on any error, False."""
+    assignment hold for the commands after them. In doubt, on a command over _LONGEST characters
+    and on any error, False."""
     try:
-        if ".claude-work" not in cmd:
+        if len(cmd) > _LONGEST or ".claude-work" not in cmd:
             return False
         named, cwd, env, outer = False, "", {}, []
 
@@ -388,8 +384,10 @@ def planning_only(cmd: str, ps: bool = False) -> bool:
             files = [expand(t) for _, t in command["redirects"] if t.lower() not in _NOWHERE]
             words = command["words"] = [[expand(w), q] for w, q in command["words"]]
             targets = [_join(cwd, f) for f in files]
-            while not ps and len(words) > 1 and _ASSIGN.match(words[0][0]):
-                words = command["words"] = words[1:]   # NAME=value before a command is its environment
+            skip = 0   # NAME=value before a command is its environment
+            while not ps and skip < len(words) - 1 and _ASSIGN.match(words[skip][0]):
+                skip += 1
+            words = command["words"] = words[skip:]
             if words:
                 name, quoted = words[0]
                 name = name.lower() if ps else name

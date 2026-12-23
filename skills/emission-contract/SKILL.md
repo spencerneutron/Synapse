@@ -73,8 +73,9 @@ itself reports to another one, "the user" below is that session too.
   `No change.`
 - Name what you wait for once. Name it again only when it changes (a new
   dispatch, an agent you resumed with a message) or the user asks.
-- While work goes on, an unanswered question to the user goes first, before
-  what you wait for.
+- While work goes on, an unanswered question to the user goes first in each
+  message that names a wait, before what you wait for; a routine hand-in still
+  gets only `No change.`
 - A hand-in with none of these (routine progress while the work goes on) gets
   the whole message `No change.`, with no waiting line and no summary
   after it. If you are not sure a hand-in is routine, it is not. Do not leave the message empty: Claude Code answers that with a

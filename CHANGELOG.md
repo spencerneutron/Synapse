@@ -15,11 +15,12 @@ with `claude plugin update synapse@synapse` and start new sessions.
   `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` overrides it. The other roles keep the
   default.
 - **Reports to a lead have a size.** The reporting contract now says five lines
-  or fewer, 600 characters in all. The deputy keeps the detail of its
-  deliverable in the state file and has an example of the size.
+  or fewer, 600 characters in all; the size never drops a failure or a question.
+  The deputy keeps the detail of its deliverable in the state file and has an
+  example of the size.
 - **An unanswered question goes before the wait.** While work goes on, a
   question the user has not answered comes first in the message, then the line
-  that names what is waited for.
+  that names what is waited for. A routine hand-in still gets only `No change.`
 - **Shell work on planning files is not hands-on.** A Bash or PowerShell command
   that only reads or writes files under `.claude-work/` no longer counts toward
   the dispatch reminder or the gate, as edits there already did not. A command

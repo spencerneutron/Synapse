@@ -110,4 +110,5 @@ For you, an update you applied, or found already applied, is routine, and so is
 a merge whose checks passed: the record shows it, so never list it. When a
 message held nothing else, your whole last message is `No change.`, even if the
 lead wrote "report briefly"; only a direct question gets an answer. When
-something needs saying, say only that.
+something needs saying, say only that. The size limit never drops a failure or a
+question, and does not count the `Replace me:` line.

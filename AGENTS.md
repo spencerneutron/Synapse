@@ -170,7 +170,9 @@ release: the guard waits for the transcript entry of the call it judges.
 sums real transcripts per week: cost by tier and model, dispatches per role,
 triggers, hooks, waiting lines and long-lived agents. Run it before and after a
 change that should cut cost, and compare full weeks only. Its prices are one dated table (`PRICES`, checked
-against the page in `PRICES_SOURCE`); update both together. Its hook counts
+against the page in `PRICES_SOURCE`); update both together. Its weighted figure
+prices every cache write at the 5-minute rate, so compare a change of cache
+lifetime on the cost column. Its hook counts
 match message openings from `gate.py`, `nudge.py`, `continuation.py` and
 `emission_check.py`: when you reword one, update `BLOCKS` or `NUDGES` too.
 Keep its output on real projects out of this repo.
