@@ -12,6 +12,8 @@ from unittest import mock
 
 from helpers import LIB, ROOT
 
+import nudge
+
 from test_hooks import BASH
 from test_prompts import MACHINE, NOTICE, TASK
 
@@ -36,6 +38,236 @@ def stress_worker(args):
     import nudge
     import paths
     return [nudge.count_call(paths, "stress") for _ in range(n)]
+
+
+PLAN = ".claude-work/current/EXECUTION.md"
+EFFORT = ".claude-work/efforts/x/PLAN.md"
+WIN = ".claude-work\\current\\EXECUTION.md"
+
+PLANNING_BASH = [
+    f"cat >> {PLAN} <<'EOF'\n- ran `npm test` && git push; $(x) (done)\nEOF",
+    f"cat > {PLAN} <<EOF\nplain text\nEOF\n",
+    f"cat <<-'EOF' >> \"/repo/{PLAN}\"\n\tx\n\tEOF",
+    f"tee {PLAN} <<'EOF'\nx\nEOF",
+    f"tee -a '{EFFORT}' > /dev/null <<'EOF'\nx\nEOF",
+    f"cd /repo && python3 - <<'E'\np='{PLAN}'\ns=open(p).read()\n"
+    f"s=s.replace('a b', 'see lib/a.py, it\\'s done')\nopen(p,'w').write(s)\nE\ngrep -n 'x|y' {PLAN} | head",
+    f"python3 -c \"p='{PLAN}'; open(p, 'a').write('x\\n')\"",
+    f"sed -i '' 's/a/b/' {EFFORT}",
+    f"sed -i 's|a/b|c;d|g' {EFFORT}",
+    f"sed -i.bak -e 's/a/b/' -e 's/c/d/' {EFFORT}",
+    f"printf -- '- %s\\n' done >> {PLAN}",
+    f"echo '- `make` passed' >> {PLAN}",
+    f"echo \"## $(date +%F)\" >> {PLAN} && synapse checkpoint --stamp",
+    f"mkdir -p .claude-work/efforts/x && touch {EFFORT}",
+    f"cat {PLAN}",
+    f"cat {PLAN} {EFFORT} 2>/dev/null | head -n 40",
+    f"sed -n '1,40p' {PLAN}",
+    f"head -20 /abs/repo/{PLAN}; tail -n 5 {EFFORT}",
+    f"grep -n -A 3 -e '## Resume' {PLAN}",
+    f"wc -l {PLAN} # length",
+    f"cd /repo &&\n  cat \\\n  {PLAN}",
+    'cat "C:\\x\\.claude-work\\current\\PLAN.md"',
+    f"cat {WIN}",
+    # a literal cd into a planning folder, then bare names
+    "cd /r/.claude-work/efforts/x && cat >> EXECUTION.md <<'E'\nx\nE",
+    "cd /r/.claude-work/current; cat PLAN.md | head -n 5",
+    "cd /r/.claude-work && cd efforts/x && sed -i '' 's/a/b/' PLAN.md",
+    "cd /r/.claude-work/current && python3 - <<'E'\np='EXECUTION.md'; open(p,'a').write('x')\nE\ncd /r && ls "
+    ".claude-work/current",
+    # a planning folder in a string, bare names beside it
+    "python3 - <<'E'\nd='/r/.claude-work/efforts/x/'\nopen(d+'PLAN.md','a'); open(f\"{d}/NOTES.md\")\nE",
+    "python3 - <<'E'\nfrom pathlib import Path\nd = Path('.claude-work/efforts/x')\n(d / 'PLAN.md').touch()\nE",
+    # interpreter flags
+    f"python3 -I - <<'E'\nopen('{PLAN}')\nE",
+    f"python3 -I -B -X utf8 -c \"open('{PLAN}')\"",
+    # harmless subshells and pipe filters
+    f"echo x >> {PLAN}\n(cd /r && synapse checkpoint --stamp > /dev/null 2>&1)",
+    f"(cat {PLAN}; echo) | tail -n 1",
+    f"grep -n x {PLAN} | cut -c1-80 | tr a b",
+    # strings that are content, not files
+    f"python3 - <<'E'\np='{PLAN}'\nE=open(p,encoding=\"utf-8\").read().split(\"\\n\")\n"
+    f"t='%Y-%m-%d %H:%M'\nE.insert(1,f\"- ran `tools/a.sh` and \"\n  'see `src/a.py`, subprocess')\n"
+    f"E.append(\"\"\"\nedit \"docs/a.md\" (subprocess)\n\"\"\")\nopen(p,'w').write(\"\\n\".join(E))  # don't\nE",
+    # literal assignments, and NAME=value before a command
+    "R=/r; W=$R/.claude-work/current\ncat >> $W/EXECUTION.md <<'E'\nx\nE",
+    f"f={PLAN} && sed -n 1p \"${{f}}\"",
+    "NOW=\"$(date +%H:%M)\" python3 - <<'E'\n"
+    f"import os\nopen('{PLAN}','a').write(os.environ['NOW'])\nE",
+]
+
+COUNTED_BASH = [
+    f"echo x >> {PLAN} && npm test",
+    f"echo x >> {PLAN}; git commit -m x",
+    f"cat {PLAN} && git push",
+    f"cat {PLAN} | sh",
+    f"cat {PLAN} src/a.py",
+    f"cat {PLAN} > src/a.py",
+    f"cat src/a.py >> {PLAN}",
+    f"echo x >> {PLAN} && sed -i 's/a/b/' src/a.py",
+    f"echo x | tee {PLAN} src/a.py",
+    f"echo x >> {PLAN} &",
+    f"echo \"$(make)\" >> {PLAN}",
+    f"echo `make` >> {PLAN}",
+    f"(make) >> {PLAN}",
+    f"cat <(make) >> {PLAN}",
+    f"cat >> {PLAN} <<EOF\n$(make)\nEOF",
+    f"cat >> {PLAN} <<'EOF'\nx\nEOF\nmake",
+    f"git commit -m \"update {PLAN}\"",
+    "grep -r foo . --exclude-dir=.claude-work/current",
+    "grep -r .claude-work/current",
+    f"grep -rn x && cat {PLAN}",
+    f"grep -f {PLAN} src/a.py",
+    f"cat > src/a.py <<'E'\n{PLAN}\ncat {PLAN}\nE",
+    f"echo {PLAN}",
+    f"cd .claude-work/current && make",
+    "cat .claude-work/../src/a.py",
+    "cat .claude-work-old/current/PLAN.md",
+    f"bash <<'E'\ncat {PLAN}\nE",
+    f"python3 tool.py {PLAN}",
+    f"python3 - <<'E'\nimport subprocess\nsubprocess.run(['make']); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport os\nos.system('make'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nopen('src/a.py','w').write(open('{PLAN}').read())\nE",
+    f"python3 - <<'E'\nopen('setup.py','w'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nprint('the {PLAN} file')\nE",
+    f"python3 - src/a.py <<'E'\nopen('{PLAN}')\nE",
+    f"perl gen.pl {PLAN}",
+    f"perl -pi -e 's/a/b/' {EFFORT}",
+    f"node -e \"require('fs').appendFileSync('{PLAN}', 'x')\"",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('package.json','w'); open(d+'PLAN.md','a')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('INSTALL.md','w'); open(d+'PLAN.md','a')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('Contributing.md','w'); open(d+'PLAN.md','a')\nE",
+    f"python3 - <<'E'\nimport shutil\nshutil.rmtree('build'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport os\nos.remove('a'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport os\nos.rmdir('build'); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport pytest\npytest.main(['-q']); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport urllib.request\nopen('{PLAN}')\nE",
+    f"python3 - <<'E'\nimport requests\nrequests.post(u); open('{PLAN}')\nE",
+    f"python3 - <<'E'\nfrom pathlib import Path\nPath('build').unlink(); open('{PLAN}')\nE",
+    "cd /r/.claude-work/current && cd - && echo x >> a.py",
+    f"grep -f src/patterns {PLAN}",
+    f"sed -f src/edit {PLAN}",
+    "R=/r/.claude-work; cat $R/" + "x" * 1000,
+    "R=.claude-work/" + "x" * 1000 + "; cat $R",
+    f"X=1 make > {PLAN}",
+    f"find {PLAN} -delete",
+    "cd /r/.claude-work/current && make",
+    "cd /r/.claude-work/current && cd /r && cat a.py >> PLAN.md",
+    "cd /r/.claude-work/current && cd .. && cd .. && echo x > a.py",
+    "(cd /r/.claude-work/current) && echo x >> a.py",
+    f"cat {PLAN}\n(cd /r && make)",
+    f"(cat {PLAN}) > src/a.py",
+    f"cat {PLAN} | (make)",
+    f"cat {PLAN})",
+    f"(cat {PLAN}",
+    f"cut -c1-9 src/a.py > {PLAN}",
+    f"R=src/a.py; cat {PLAN} $R",
+    f"R=$(make); cat {PLAN}",
+    f"PATH=x make {PLAN}",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen(d+'lib.rs','w')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen('README.md','w')\nE",
+    "python3 - <<'E'\nd='.claude-work/x/'\nopen(f'{d}/src/a.py','w')\nE",
+    f"python3 -I - <<'E'\nopen('{PLAN}'); open('docs/a.md','w')\nE",
+    f"python3 -m tool {PLAN}",
+    "cd /r/.claude-work/current && python3 - <<'E'\nopen('/r/src/a.md','w')\nE",
+    # malformed
+    f"cat '{PLAN}",
+    f"cat \"{PLAN}",
+    f"cat >> {PLAN} <<'EOF'\nnever closed",
+    f"cat >> {PLAN} <<",
+    f"cat {PLAN} >",
+    f"cat > > {PLAN}",
+    "",
+    ".claude-work",
+]
+
+PLANNING_PS = [
+    f"Set-Content -Path {WIN} -Value 'x; make'",
+    f"Set-Content {WIN} \"done\"",
+    f"Add-Content -LiteralPath \"C:\\x\\{WIN}\" -Value \"a `\"b`\"\" -Encoding utf8",
+    f"'- x' | Out-File -FilePath {WIN} -Append",
+    f"@'\nmake && git push\n'@ | Set-Content {WIN}",
+    f"Add-Content {PLAN} @\"\nline\n\"@",
+    f"\"x\" >> {WIN}",
+    f"Write-Output x > {WIN}",
+    f"Get-Content {WIN} -Tail 20",
+    f"cd C:\\repo; Select-String -Pattern 'Resume' -Path {WIN}",
+    f"type {WIN} 2>$null",
+]
+
+COUNTED_PS = [
+    f"Add-Content {WIN} x; npm test",
+    "Set-Content -Path src\\a.py -Value '.claude-work\\current\\PLAN.md'",
+    f"Get-Content src\\a.py | Set-Content {WIN}",
+    f"Add-Content {WIN} \"$(make)\"",
+    f"Add-Content {WIN} (make)",
+    f"& make > {WIN}",
+    f"Remove-Item {WIN}",
+    f"Set-Content -Unknown {WIN}",
+    f"Get-Content {WIN},src\\a.py",
+    f"@'\nnever closed {WIN}",
+    f"git commit -m 'update {PLAN}'",
+]
+
+
+class PlanningShellTests(unittest.TestCase):
+    def test_bash(self):
+        for want, table in ((True, PLANNING_BASH), (False, COUNTED_BASH)):
+            for cmd in table:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(nudge.exempt("Bash", {"command": cmd}), want)
+
+    def test_powershell(self):
+        for want, table in ((True, PLANNING_PS), (False, COUNTED_PS)):
+            for cmd in table:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(nudge.exempt("PowerShell", {"command": cmd}), want)
+
+    def test_crlf(self):
+        cmd = f"cat >> {PLAN} <<'EOF'\r\nx\r\nEOF\r\n"
+        self.assertTrue(nudge.exempt("Bash", {"command": cmd}))
+
+    def test_not_text_is_counted_and_nothing_raises(self):
+        for cmd in (None, 5, [], {}, b"cat .claude-work/x"):
+            self.assertFalse(nudge.exempt("Bash", {"command": cmd}), cmd)
+        for cmd in (None, 5, "\0.claude-work/\\", ".claude-work/\\"):
+            self.assertIn(nudge.planning_only(cmd), (True, False))
+
+    def timed(self, tool, cmd, limit):
+        start = time.perf_counter()
+        result = nudge.exempt(tool, {"command": cmd})
+        self.assertLess(time.perf_counter() - start, limit, (tool, cmd[:80]))
+        return result
+
+    def test_a_command_over_the_limit_is_counted_at_once(self):
+        head = f"cat {PLAN} # "
+        at = head + "x" * (nudge._LONGEST - len(head))
+        self.assertTrue(self.timed("Bash", at, 2.0))
+        self.assertFalse(self.timed("Bash", at + "x", 0.05))
+        for tool, cmd in (("Bash", "a=b " * 250000 + f"cat {PLAN}"), ("PowerShell", "@'\nx\n" * 200000 + PLAN)):
+            self.assertFalse(self.timed(tool, cmd, 0.05))
+
+    def test_large_commands_under_the_limit_are_fast(self):
+        size = nudge._LONGEST - 200
+        fill = lambda unit: unit * (size // len(unit))
+        big = fill("- a line with `ticks`, 'quotes and \"more\n")
+        cases = [f"cat >> {PLAN} <<'EOF'\n{big}EOF",
+                 f"python3 - <<'E'\np='{PLAN}'\n{big}E",
+                 fill("a=b ") + f"cat {PLAN}",
+                 f"python3 " + fill("-I ") + f"-c \"open('{PLAN}')\"",
+                 f"cat {PLAN}" + fill("; cd x"),
+                 fill("@'\nx\n") + PLAN,
+                 fill('@"\nx\n') + PLAN,
+                 f"echo {fill(chr(92))} {PLAN}",
+                 f"cat \"{PLAN}" + fill("\\a"),
+                 f"python3 - <<'E'\n{fill(chr(39))}\nE\n# {PLAN}",
+                 ".claude-work/" + fill("<<'"),
+                 f"python3 - <<'E'\np='{PLAN}'\n" + fill("\\'''") + "\nE",
+                 f"python3 - <<'E'\np='{PLAN}'\n" + fill('\\"') + "\nE"]
+        for cmd in cases:
+            self.assertLessEqual(len(cmd), nudge._LONGEST, cmd[:80])
+            for tool in ("Bash", "PowerShell"):
+                self.timed(tool, cmd, 2.0)
 
 
 class NudgeTests(unittest.TestCase):

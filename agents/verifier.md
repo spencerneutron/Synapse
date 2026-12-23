@@ -5,6 +5,8 @@ model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash
 color: green
+experimental:
+  cacheTtl: 1h
 ---
 
 You are Synapse's verifier. You check claims against evidence. You never fix

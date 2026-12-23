@@ -32,7 +32,9 @@ Synapse gives every session are in `instructions/`, not here.
   in its body. Allowlist tools with a Bash fallback for search (some Claude Code
   builds ship no Grep/Glob). The implementer also lists PowerShell: on Windows a
   Bash entry does not bring it in. Plugin agents ignore `permissionMode`,
-  `hooks`, and `mcpServers`. Only deputy, reviewer and implementer carry the
+  `hooks`, and `mcpServers`. The `experimental: cacheTtl: 1h` block on
+  implementer, verifier, keeper and deputy is experimental and `claude plugin
+  validate` does not check it; `tests/test_agents.py` does. Only deputy, reviewer and implementer carry the
   Agent tool, and Claude Code allows three layers below the main session, so
   only the deputy may have helpers that have helpers; `gate.py`'s `HELPERS`
   table is the single list of who may dispatch whom, and a new pair needs a row
@@ -168,7 +170,9 @@ release: the guard waits for the transcript entry of the call it judges.
 sums real transcripts per week: cost by tier and model, dispatches per role,
 triggers, hooks, waiting lines and long-lived agents. Run it before and after a
 change that should cut cost, and compare full weeks only. Its prices are one dated table (`PRICES`, checked
-against the page in `PRICES_SOURCE`); update both together. Its hook counts
+against the page in `PRICES_SOURCE`); update both together. Its weighted figure
+prices every cache write at the 5-minute rate, so compare a change of cache
+lifetime on the cost column. Its hook counts
 match message openings from `gate.py`, `nudge.py`, `continuation.py` and
 `emission_check.py`: when you reword one, update `BLOCKS` or `NUDGES` too.
 Keep its output on real projects out of this repo.

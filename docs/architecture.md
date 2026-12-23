@@ -144,6 +144,19 @@ return loses what was not synced.
 
 ---
 
+## Cache lifetime of the role agents
+
+`synapse:implementer`, `verifier`, `keeper` and `deputy` set
+`experimental: cacheTtl: 1h` in their frontmatter. These roles wait on builds,
+tests and workers for longer than the 5 minutes a sub-agent's prompt cache lasts
+by default, and then pay to write nearly their whole context again. The other
+roles rarely wait that long, and a 1-hour write costs more (2 times the input
+price against 1.25), so they keep the default. It needs Claude Code 2.1.248 or
+later and is ignored on usage credits. The user setting `subagentPromptCacheTtl`
+and the environment variable `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` override
+it. The block is experimental and `claude plugin validate --strict` does not
+check it; `tests/test_agents.py` does.
+
 ## Long-lived roles
 
 `synapse:keeper` owns one repetitive stream (a tracker, a running log, a merge
@@ -187,9 +200,10 @@ usage in the keeper's own transcript, and at `[agents] keeper_context` (60,000
 tokens) adds one line that asks for the state file and a replacement. If the
 hook does not run, the body's own limit of 25 messages stands in. Why 60,000:
 
-- A sub-agent's cached context expires after 5 minutes. After a longer pause the
-  next message writes all of it again at 1.25 times the input price, so each
-  message costs in proportion to the keeper's size.
+- The keeper's cached context expires after an hour, or after 5 minutes where
+  [that setting](#cache-lifetime-of-the-role-agents) does not apply. After a
+  longer pause the next message writes all of it again, so each message costs in
+  proportion to the keeper's size.
 - A fresh keeper starts at about 8,000 tokens, reads its state file and goes on
   with the next batch in the same dispatch. A replacement is cheap; a large
   context is not.
@@ -301,8 +315,8 @@ lead. A task that fails twice on Sonnet and once on Opus is a blocker, not a fou
 
 **Context cap.** `[agents] deputy_context`, 120,000 tokens. Two coordinators in earlier
 large sessions, general-purpose agents on Opus, grew by 20,000 to 34,000 tokens per
-dispatch, and in 8 of 10 waves their cache had expired while they waited, so the next
-request wrote the whole context again at 1.25 times the input price. A wave costs in
+dispatch, and in 8 of 10 waves their cache (5 minutes then) had expired while they waited,
+so the next request wrote the whole context again at 1.25 times the input price. A wave costs in
 proportion to the deputy's size, and a replacement costs a new start, its reading, and
 two turns of the lead. With those numbers the cost per wave is nearly flat from 80,000
 to 150,000 tokens and rises above that. Within the flat part, higher is better, because a

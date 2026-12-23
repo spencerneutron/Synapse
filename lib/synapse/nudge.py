@@ -9,7 +9,8 @@ long-lived role's context cap (8), in one process.
    call in a per-session file. At the budget ([nudge] calls in config.toml,
    default 5; 0 turns it off), and again at twice and four times that, it adds
    one line telling the main session to brief the rest to a role. Synapse's own
-   CLI calls and edits under .claude-work/ are not counted. A dispatch (Agent,
+   CLI calls, edits under .claude-work/ and shell commands that only read or write
+   files there (planning_only) are not counted. A dispatch (Agent,
    Task) or a person's prompt resets the count (and re-arms gate.py's deny and
    wait ask); a machine prompt (prompts.is_machine: a hand-in from a sub-agent, a
    background task or another session) does not. Only a dispatch and SessionStart
@@ -89,6 +90,7 @@ exits 0, never prints a decision, and on any error prints nothing.
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -104,15 +106,325 @@ DIGEST = ("Synapse: a step over about five tool calls or three files is a brief 
 PLANNING_DIRS = ("/.claude-work/", "\\.claude-work\\")
 
 
+# A shell command is read just far enough to tell whether planning files are all it touches.
+# This is a nudge, not a security control: whatever is not plainly that is counted.
+_BASH_TOKEN = re.compile(
+    r"""(?P<space>(?:[ \t\r]|\\\r?\n)+)|(?P<comment>\#[^\n]*)
+    |(?P<single>'[^']*')|(?P<double>"[^"\\]*(?:\\.[^"\\]*)*")
+    |(?P<dup>\d*[<>]&[\d-])|(?P<heredoc><<-?(?!<))|(?P<redirect>&>>?|\d*>>?\|?|<(?![<(]))
+    |(?P<sep>&&|\|\||[;|\n])
+    |(?P<word>(?:[^\s'"\\;|&<>()]|\\[^\n])+)|(?P<other>.)""", re.X | re.S)
+_PS_TOKEN = re.compile(
+    r"""(?P<space>(?:[ \t\r]|`\r?\n)+)|(?P<comment>\#[^\n]*)
+    |(?P<here>@(?P<q>['"])\r?\n(?:.*?\n)??(?P=q)@)|(?P<open>@['"]\r?\n)
+    |(?P<single>'[^']*')|(?P<double>"[^"`]*(?:`.[^"`]*)*")
+    |(?P<dup>[\d*]?>&\d)|(?P<redirect>[\d*]?>>?|<)
+    |(?P<sep>&&|\|\||[;|\n])
+    |(?P<word>[^\s'"`;|&<>()]+)|(?P<other>.)""", re.X | re.S)
+_DATE = re.compile(r"\$\(date(?: [^()`$;|&<>\n]*)?\)")
+_LONGEST = 64000   # a longer command is counted unread: some shapes take quadratic time
+_NOWHERE = {"/dev/null", "$null", "nul"}
+_HARMLESS = {"cd", "echo", "printf", "true", "date", "pwd", "synapse"}
+_FILTERS = {"cut", "tr"}   # in a pipe: they cannot write a file
+_PS_HARMLESS = {"set-location", "write-output", "write-host"}
+_FILE_TOOLS = {"cat", "head", "tail", "wc", "ls", "tee", "touch", "mkdir", "grep", "sed"}
+_PS_PATH = {"-path", "-literalpath", "-filepath"}
+_PS_VALUE = {"-value", "-encoding", "-tail", "-totalcount", "-head", "-pattern", "-context", "-inputobject"}
+_PS_SWITCH = {"-raw", "-nonewline", "-force", "-append", "-simplematch", "-casesensitive", "-noclobber"}
+# cmdlet or alias -> how many leading positional arguments are not a path, and how many are
+_PS_TOOLS = {"set-content": (0, 1), "sc": (0, 1), "add-content": (0, 1), "ac": (0, 1),
+             "out-file": (0, 1), "tee-object": (0, 1), "get-content": (0, 9), "gc": (0, 9),
+             "type": (0, 9), "select-string": (1, 9)}
+_PYTHON = re.compile(r"(?:python[\d.]*|py)\Z")
+# Outside an inline script's strings and comments: signs of work that names no path.
+_OTHER_WORK = re.compile(r"\bos\.(?:system|popen|exec|spawn|remove|unlink|rmdir)|\.unlink\b"
+                         r"|\b(?:subprocess|shutil|pytest|urllib|requests)\b")
+# An unclosed quote runs to the end of its line (triple: of the text), so no start is retried.
+_STRINGS = re.compile(
+    r"""(?P<comment>\#[^\n]*)
+    |(?P<str>\"""[^"\\]*(?:(?:\\.?|"(?!""))[^"\\]*)*(?:\"""|\Z)
+       |\'''[^'\\]*(?:(?:\\.?|'(?!''))[^'\\]*)*(?:\'''|\Z)
+       |"[^"\\\n]*(?:\\.?[^"\\\n]*)*"? |'[^'\\\n]*(?:\\.?[^'\\\n]*)*'?)""", re.X | re.S)
+_PATHLIKE = re.compile(r"""(?:[A-Za-z]:[\\/]|(?:~|\.{1,2})?/[\w.-]|[\w.-]+/[\w.-])
+    |.*\.(?:py|pyi|js|jsx|ts|tsx|md|json|jsonl|toml|ya?ml|txt|sh|ps1|html|css|go|rs|c|h|cpp|java|rb
+           |sql|cfg|ini|lock|xml|csv)\Z""", re.X)
+# A .md name without a folder, which a script may hold beside its planning folder.
+_NOTE = re.compile(r"(?!(?:readme|changelog|claude|agents|install|contributing)\.)[^/\\]*\.md\Z", re.I)
+_ASSIGN = re.compile(r"([A-Za-z_]\w*)=(.*)\Z", re.S)
+_VARIABLE = re.compile(r"\$(?:\{(\w+)\}|([A-Za-z_]\w*))")
+
+
+def _planning(path: str) -> bool:
+    """A .claude-work folder or a path in one: relative or absolute, either slash."""
+    path = path.replace("\\", "/")
+    return "/.claude-work/" in "/" + path + "/" and ".." not in path.split("/")
+
+
+def _join(cwd: str, path: str) -> str:
+    """path as seen from cwd, the folder a `cd` earlier in the command went to ("": not known)."""
+    if not cwd or not path or path[0] in "/\\~$" or path[1:2] == ":":
+        return path
+    return cwd.rstrip("/\\") + "/" + path
+
+
+def _runs(text: str, ps: bool) -> bool:
+    """Unquoted or double-quoted text that runs a command of its own."""
+    text = re.sub(r"`." if ps else r"\\.", "", text, flags=re.S)
+    return "$(" in text or (not ps and "`" in text)
+
+
+def _parse(cmd: str, ps: bool):
+    """The simple commands of a shell line, or None when it holds anything else (a substitution, a
+    background job) or does not close what it opens. A command is
+    {words: [[text, quoted]], redirects: [(op, target)], stdin: heredoc body or None, piped};
+    a subshell's commands stand between "(" and ")" (Bash only)."""
+    token = _PS_TOKEN if ps else _BASH_TOKEN
+    cmd = _DATE.sub("D", cmd)
+    new = lambda piped=False: {"words": [], "redirects": [], "stdin": None, "piped": piped}
+    cur, out, pending = new(), [], []
+    glued, want, pos, depth = False, None, 0, 0   # want: the operator whose target is the next word
+    while pos < len(cmd):
+        m = token.match(cmd, pos)
+        kind, text, pos = m.lastgroup, m.group(), m.end()
+        if kind == "open" or kind == "other" and (ps or text not in "()"):
+            return None
+        if kind in ("word", "single", "double", "here"):
+            quoted = kind != "word"
+            body = text[1:-1] if kind in ("single", "double") else text
+            if kind == "here":
+                body, quoted_by = text[2:-2], text[1]
+                if quoted_by == '"' and _runs(body, ps):
+                    return None
+            elif kind != "single" and _runs(body, ps):
+                return None
+            if glued:
+                last = cur["words"][-1]
+                last[0] += body
+            else:
+                cur["words"].append([body, quoted])
+            glued = True
+            continue
+        glued = False
+        if want and cur["words"] and want[1] < len(cur["words"]):
+            word = cur["words"].pop()
+            if want[0].startswith("<<"):
+                pending.append((word[0].replace("\\", ""), word[1] or "\\" in word[0], want[0], cur))
+            else:
+                cur["redirects"].append((want[0], word[0]))
+            want = None
+        if kind == "other":   # a subshell's parenthesis
+            depth += 1 if text == "(" else -1
+            if want or depth < 0 or (text == "(" and (cur["words"] or cur["redirects"])):
+                return None
+            if cur["words"] or cur["redirects"]:
+                out.append(cur)
+                cur = new()
+            out.append(text)
+        elif kind in ("redirect", "heredoc"):
+            if want:
+                return None
+            want = (text, len(cur["words"]))
+        elif kind == "sep":
+            if want:
+                return None
+            if text == "\n":
+                for delim, literal, op, owner in pending:
+                    lines = []
+                    while True:
+                        if pos >= len(cmd):
+                            return None   # never closed
+                        nl = cmd.find("\n", pos)
+                        nl = len(cmd) if nl < 0 else nl
+                        line, pos = cmd[pos:nl].rstrip("\r"), nl + 1
+                        if (line.lstrip("\t") if op == "<<-" else line) == delim:
+                            break
+                        lines.append(line)
+                    owner["stdin"] = "\n".join(lines)
+                    if not literal and _runs(owner["stdin"], ps):
+                        return None
+                pending = []
+            if cur["words"] or cur["redirects"]:
+                out.append(cur)
+                cur = new(text == "|")
+            elif text == "|":
+                cur["piped"] = True
+    if want:
+        if not cur["words"] or want[1] >= len(cur["words"]) or want[0].startswith("<<"):
+            return None
+        cur["redirects"].append((want[0], cur["words"].pop()[0]))
+    if pending or depth:
+        return None
+    if cur["words"] or cur["redirects"]:
+        out.append(cur)
+    return out
+
+
+def _script(code: str, args: list, cwd: str):
+    """The files of an inline Python script, or None when it may do other work: it shows a sign
+    of it (_OTHER_WORK), touches no planning path and runs in no planning folder, or holds a
+    string that is a path outside one (a bare .md name may stand beside a folder string)."""
+    literals = []
+
+    def take(m):
+        if m["str"]:
+            q = 3 if m["str"][:3] in ('"' * 3, "'" * 3) else 1
+            literals.append(m["str"][q:-q])
+        return " "
+
+    if _OTHER_WORK.search(_STRINGS.sub(take, code)):
+        return None
+    found = list(args)
+    for text in literals:
+        text = re.sub(r"\A\{\w+\}/", "", text)   # f"{folder}/NAME.md"
+        if len(text) > 300 or len(text.split()) != 1:
+            continue   # content, not a path
+        if _planning(text):
+            found.append(text)
+        elif _PATHLIKE.match(text) and not _NOTE.match(text):
+            if not _planning(_join(cwd, text)):
+                return None
+            found.append(_join(cwd, text))
+    if not found and _planning(cwd):
+        found.append(cwd)
+    return found if any(_planning(_join(cwd, f)) for f in found) else None
+
+
+def _ps_files(name: str, args: list):
+    skip, take = _PS_TOOLS[name]
+    paths, plain, i = [], [], 0
+    while i < len(args):
+        word, quoted = args[i]
+        low = word.lower()
+        if not quoted and low.startswith("-"):
+            if low in _PS_PATH or low in _PS_VALUE:
+                if i + 1 >= len(args):
+                    return None
+                if low in _PS_PATH:
+                    paths.append(args[i + 1][0])
+                if low == "-pattern":
+                    skip = 0
+                i += 1
+            elif low not in _PS_SWITCH:
+                return None
+        else:
+            plain.append(word)
+        i += 1
+    if not paths:
+        paths = plain[skip:skip + take]
+    return [p for w in paths for p in w.split(",") if p]
+
+
+def _files(name: str, command: dict, ps: bool, cwd: str):
+    """The files the command names, or None when that cannot be told or it may do other work."""
+    args = command["words"][1:]
+    if ps and name in _PS_TOOLS:
+        return _ps_files(name, args)
+    fed = command["piped"] or command["stdin"] is not None \
+        or any(op.endswith("<") for op, _ in command["redirects"])
+    texts = [w for w, _ in args]
+    if _PYTHON.match(name):
+        skip = 0
+        while skip < len(texts) and re.match(r"-(?:[IBuEsSOqP]+|[XW])\Z", texts[skip]):
+            skip += 2 if texts[skip] in ("-X", "-W") else 1
+        texts = texts[skip:]
+        if "-c" in texts:
+            i = texts.index("-c")
+            if i + 1 < len(texts) and all(t.startswith("-") for t in texts[:i]):
+                return _script(texts[i + 1], texts[:i] + texts[i + 2:], cwd)
+        elif command["stdin"] is not None:
+            return _script(command["stdin"], texts[1:] if texts[:1] == ["-"] else texts, cwd)
+        return None
+    if name not in _FILE_TOOLS:
+        return None
+    valued = {"head": ("-n", "-c"), "tail": ("-n", "-c"), "grep": ("-e", "-m", "-A", "-B", "-C"),
+              "sed": ("-e",)}.get(name, ())
+    files, scripted, recursive, i = [], False, False, 0
+    while i < len(args):
+        word, quoted = args[i]
+        if word.startswith("-") and len(word) > 1:
+            if name in ("grep", "sed") and word.startswith(("-f", "--file")):
+                return None
+            recursive |= name == "grep" and (word == "--recursive" or bool(re.match(r"-\w*[rR]", word)))
+            if word in valued:
+                i += 1
+                scripted |= word == "-e"
+        elif word:   # not the empty suffix of BSD's `sed -i ''`
+            files.append(word)
+        i += 1
+    if name in ("grep", "sed") and not scripted:
+        files = files[1:]   # the pattern or the script
+    if not files and (recursive or not (fed or (name == "tee"))):
+        return None
+    return files
+
+
+def planning_only(cmd: str, ps: bool = False) -> bool:
+    """True when a shell command only reads or writes planning files: every simple command in it
+    is cd, echo, a literal assignment and the like, or a known file tool or inline script whose
+    files all are planning files, with at least one planning file named. A literal `cd` and
+    assignment hold for the commands after them. In doubt, on a command over _LONGEST characters
+    and on any error, False."""
+    try:
+        if len(cmd) > _LONGEST or ".claude-work" not in cmd:
+            return False
+        named, cwd, env, outer = False, "", {}, []
+
+        def expand(word):
+            if ps or len(word) > 1000:
+                return word
+            return _VARIABLE.sub(lambda m: env.get(m[1] or m[2], m[0]), word)
+
+        for command in _parse(cmd, ps) or []:
+            if command == "(":
+                outer.append((cwd, dict(env)))
+                continue
+            if command == ")":
+                cwd, env = outer.pop()
+                continue
+            files = [expand(t) for _, t in command["redirects"] if t.lower() not in _NOWHERE]
+            words = command["words"] = [[expand(w), q] for w, q in command["words"]]
+            targets = [_join(cwd, f) for f in files]
+            skip = 0   # NAME=value before a command is its environment
+            while not ps and skip < len(words) - 1 and _ASSIGN.match(words[skip][0]):
+                skip += 1
+            words = command["words"] = words[skip:]
+            if words:
+                name, quoted = words[0]
+                name = name.lower() if ps else name
+                sets = [_ASSIGN.match(w) for w, _ in words]
+                if ps and quoted and len(words) == 1:
+                    pass   # a string sent down the pipeline
+                elif quoted:
+                    return False
+                elif not ps and all(sets):
+                    env.update((m[1], m[2]) for m in sets if len(m[2]) <= 1000)
+                elif name == "cd" or ps and name == "set-location":
+                    there = words[-1][0] if len(words) > 1 else ""
+                    cwd = "" if there.startswith("-") else _join(cwd, there)
+                elif not (name in _HARMLESS or ps and name in _PS_HARMLESS
+                          or command["piped"] and name in _FILTERS):
+                    found = _files(name, command, ps, cwd)
+                    if found is None:
+                        return False
+                    targets += [_join(cwd, f) for f in found]
+            if not all(map(_planning, targets)):
+                return False
+            named = named or bool(targets)
+        return named
+    except Exception:
+        return False
+
+
 def exempt(tool: str, tool_input) -> bool:
-    """Synapse's own CLI calls and planning-file edits do not count."""
+    """Synapse's own CLI calls and planning-file work do not count: an edit under .claude-work/,
+    or a shell command that only reads or writes files there (planning_only)."""
     if not isinstance(tool_input, dict):
         return False
     if tool in SHELLS:
         cmd = tool_input.get("command")
         if isinstance(cmd, str):
             cmd = cmd.strip()
-            return cmd == "synapse" or cmd.startswith("synapse ")
+            return cmd == "synapse" or cmd.startswith("synapse ") or planning_only(cmd, tool == "PowerShell")
         return False
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
     return isinstance(path, str) and any(d in path for d in PLANNING_DIRS)

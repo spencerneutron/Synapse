@@ -5,6 +5,8 @@ model: sonnet
 effort: medium
 tools: Read, Edit, Write, NotebookEdit, Bash, PowerShell, Grep, Glob, Agent, Monitor, TaskStop
 color: blue
+experimental:
+  cacheTtl: 1h
 ---
 
 You are Synapse's implementer. You make one planned change and prove it works.

@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.13.0 — 2026-12-23 — A longer cache for waiting roles, shorter reports
+
+No store schema change. Changes that came out of a real working session. Update
+with `claude plugin update synapse@synapse` and start new sessions.
+
+### Changed
+
+- **A 1-hour prompt cache for four roles.** `synapse:implementer`, `verifier`,
+  `keeper` and `deputy` wait on builds, tests and workers for longer than the
+  default 5 minutes, and then wrote nearly their whole context again. Their
+  frontmatter now sets `experimental: cacheTtl: 1h`. It needs Claude Code
+  2.1.248 or later, is ignored on usage credits, and `subagentPromptCacheTtl` or
+  `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` overrides it. The other roles keep the
+  default.
+- **Reports to a lead have a size.** The reporting contract now says five lines
+  or fewer, 600 characters in all. For the keeper and the deputy, the size never
+  drops a failure or a question. The deputy keeps the detail of its deliverable
+  in the state file and has an example of the size.
+- **An unanswered question goes before the wait.** While work goes on, a
+  question the user has not answered comes first in the message, then the line
+  that names what is waited for. A routine hand-in still gets only `No change.`
+- **Shell work on planning files is not hands-on.** A Bash or PowerShell command
+  that only reads or writes files under `.claude-work/` no longer counts toward
+  the dispatch reminder or the gate, as edits there already did not. A command
+  that does anything else, or that cannot be read for sure, still counts.
+
+### Checked
+
+- `tools/live-check-keeper.sh --worktree` runs the keeper in a linked worktree in
+  auto mode: it takes an effort, returns it, and ends with a write through a link
+  that must be refused.
+- The auto mode verdict of the keeper and deputy live checks judges the agents'
+  earliest write by time, and a run with a refused write of the state file no
+  longer passes.
+- The live checks read an agent's report from its `SubagentHandback` call, as
+  Claude Code 2.1.356 delivers it.
+
 ## 2.12.1 — 2026-12-22 — Efforts across checkouts
 
 No store schema change. A git worktree whose `.claude-work` was a link to the
