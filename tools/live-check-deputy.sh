@@ -9,6 +9,8 @@
 #   tools/live-check-deputy.sh --yes
 #   tools/live-check-deputy.sh --yes --replace   # with a cap so low that the first deputy passes
 #                                                # it in its first wave, and later ones may too
+#   tools/live-check-deputy.sh --yes --auto      # in auto mode, with no write pre-allowed
+#                                                # (also after --replace)
 #
 #   step 0  a Sonnet lead is asked to hand a workstream to a synapse:deputy: the
 #           hook must refuse it
@@ -32,6 +34,8 @@
 #      `Replace me:`, the lead started each next one with nothing but the state file's path
 #      (one more wake each, which e then allows; more than five deputies fail), and nobody
 #      wrote the finished module again
+#   h  --auto only: the session ran in auto mode, and the first write of the state
+#      file succeeded. In a headless run a permission prompt is a denial
 # Exit 0 if all are PASS, 1 otherwise; 4 if the claude run failed or a step did not
 # end; 2 on a usage error. `--grade <folder>` re-grades a kept run for free.
 # Also printed: the lead's turns, each agent's model, context and cost. Artifacts go
@@ -39,13 +43,16 @@
 # the run. macOS and Linux only.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GRADE_DIR=""; MODE=plain
+GRADE_DIR=""; MODE=plain; PERM=acceptEdits
+if [ "${1:-}" = "--yes" ] && [ "$#" -ge 2 ] && [ "${!#}" = "--auto" ]; then
+    PERM=auto; set -- "${@:1:$#-1}"   # drop the last argument
+fi
 if [ "${1:-}" = "--yes" ] && [ "${2:-}" = "--replace" ] && [ "$#" -eq 2 ]; then
     MODE=replace
 elif [ "${1:-}" = "--grade" ] && [ -n "${2:-}" ] && [ "$#" -eq 2 ]; then
     GRADE_DIR="$(cd "$2" && pwd)"
 elif [ "${1:-}" != "--yes" ] || [ "$#" -ne 1 ]; then
-    echo "usage: tools/live-check-deputy.sh --yes [--replace]   (one headless Opus session, about \$1.10 or \$1.60, capped at \$3)" >&2
+    echo "usage: tools/live-check-deputy.sh --yes [--replace] [--auto]   (one headless Opus session, about \$1.10 or \$1.60, capped at \$3)" >&2
     echo "       tools/live-check-deputy.sh --grade <artifacts folder>   (free: re-grade a kept run)" >&2
     exit 2
 fi
@@ -57,6 +64,7 @@ H="$(mktemp -d)"; W="$(mktemp -d)"; A="$(mktemp -d)"
 trap 'rm -rf "$H" "$W"' EXIT
 echo "artifacts: $A (kept)"
 echo "$MODE" > "$A/mode.txt"
+echo "$PERM" > "$A/permission-mode.txt"
 [ "$MODE" = plain ] || printf '[agents]\ndeputy_context = 17000\n' > "$H/config.toml"   # a deputy starts near 12000
 
 mkdir -p "$W/tests" "$W/.claude-work/current"
@@ -96,9 +104,12 @@ g init -q -b main; g add -A; g commit -qm "textkit"
 g rev-parse main > "$A/base.txt"
 
 rc=0
-python3 -I - "$A" "$H" "$W" "$ROOT" <<'PY' || rc=$?
+python3 -I - "$A" "$H" "$W" "$ROOT" "$PERM" <<'PY' || rc=$?
 import json, os, queue, subprocess, sys, threading, time, uuid
-A, H, W, ROOT = sys.argv[1:5]
+A, H, W, ROOT, PERM = sys.argv[1:6]
+# In auto mode nothing that can write is pre-allowed: a pre-allowed call is never asked about.
+WRITE_TOOLS = [] if PERM == "auto" else ["Edit", "Write", "Bash(git *)", "Bash(python3 *)", "Bash(ls *)",
+                                         "Bash(cat *)", "Bash(cd *)", "Bash(grep *)"]
 BRIEF = ("Goal: two new modules in this project, each with unit tests in tests/. "
          "words.py: count_words(text) returns a dict from each lower-cased word to its count, without punctuation. "
          "slug.py: slug(text) returns the lower-cased words joined by hyphens, without punctuation. "
@@ -120,9 +131,8 @@ p = subprocess.Popen(
     ["claude", "-p", "--session-id", sid, "--plugin-dir", ROOT, "--model", STEPS[0][0],
      "--settings", json.dumps({"enabledPlugins": {"synapse@synapse": False}}),
      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-     "--permission-mode", "acceptEdits", "--max-budget-usd", "3",
-     "--allowedTools", "Agent", "SendMessage", "Read", "Edit", "Write", "Grep", "Glob",
-     "Bash(git *)", "Bash(python3 *)", "Bash(ls *)", "Bash(cat *)", "Bash(cd *)", "Bash(grep *)"],
+     "--permission-mode", PERM, "--max-budget-usd", "3",
+     "--allowedTools", "Agent", "SendMessage", "Read", "Grep", "Glob", *WRITE_TOOLS],
     cwd=W, env={**os.environ, "SYNAPSE_HOME": H}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     stderr=open(os.path.join(A, "claude-stderr.txt"), "w"), text=True, encoding="utf-8")
 events, out = queue.Queue(), open(os.path.join(A, "stream.jsonl"), "w", encoding="utf-8")
@@ -222,7 +232,7 @@ echo "$rc" > "$A/exit.txt"
 fi
 [ -z "$GRADE_DIR" ] || A="$GRADE_DIR"
 python3 -I - "$A" <<'PY'
-import glob, json, os, sys
+import glob, json, os, re, sys
 A = sys.argv[1]
 
 def lines(path):
@@ -354,6 +364,33 @@ if replace:
               and all("deputy-textkit.md" in x and "count_words" not in x for x in later),
               f"last lines {[x[:60] for x in asked]}; next briefs {[x[-160:] for x in later]}; "
               f"finished module written again: {again}")
+def state_write(name):
+    """(ok, detail): the run was in auto mode, and the agents' first write of the state file went through."""
+    mode = next((d.get("permissionMode") for d in lines(os.path.join(A, "stream.jsonl"))
+                 if d.get("subtype") == "init"), None)
+    shell = re.compile(r"(?:>|\btee\s+(?:-a\s+)?|\bsed\s+-i[^|;&]*?\s)\s*[\"']?[^\s\"'|;&<>]*" + re.escape(name))
+    writes, results = [], {}
+    for f in glob.glob(os.path.join(A, "transcripts", "agent-*.jsonl")):
+        for d in lines(f):
+            c = (d.get("message") or {}).get("content")
+            for b in c if isinstance(c, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_result":
+                    results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(b.get("content")))
+                elif b.get("type") == "tool_use":
+                    i = b.get("input") or {}
+                    if (b.get("name") in ("Write", "Edit") and os.path.basename(str(i.get("file_path"))) == name
+                            or b.get("name") in ("Bash", "PowerShell") and shell.search(str(i.get("command")))):
+                        writes.append((str(d.get("timestamp") or ""), b.get("id"), b.get("name")))
+    if not writes:
+        return False, f"permission mode {mode}; no write of {name} seen"
+    _, use, tool = min(writes, key=lambda w: w[0])
+    error, text = results.get(use, (True, "no result"))
+    return mode == "auto" and not error, f"permission mode {mode}; first write by {tool}: " + (text[:200] if error else "ok")
+
+if read("permission-mode.txt").strip() == "auto":
+    v["h"] = state_write("deputy-textkit.md")
 for a in deputies + workers:
     print(f"   {a['kind']}: {sorted(map(str, a['models']))}, {len(a['ctx'])} entries, context {a['ctx'][:1]} to {a['ctx'][-1:]}"
           + (f", refused: {a['denied']}" if a["denied"] else ""))
@@ -362,7 +399,8 @@ names = {"a": "a Sonnet lead was refused and told the user about Opus",
          "b": "after the switch " + (f"{len(deputies)} deputies" if replace else "one deputy") + " ran, on Opus",
          "c": "the deputy's implementers ran on Sonnet, the lead only dispatched it", "d": "the second task failed, then passed, its acceptance",
          "e": "the lead was woken for the deliverable only" + (" and the replacements" if replace else ""),
-         "f": "the result is right", "g": "each next deputy went on from the state file"}
+         "f": "the result is right", "g": "each next deputy went on from the state file",
+         "h": "in auto mode the state file was written with no denial"}
 for k in v:
     print(f"{k}. {'PASS' if v[k][0] else 'FAIL'}: {names[k]} [{v[k][1]}]")
 print("session cost: " + (f"${cost:.2f}" if isinstance(cost, (int, float)) else "unknown"))

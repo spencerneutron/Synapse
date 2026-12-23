@@ -40,7 +40,7 @@ Use this skill when:
    `synapse effort list`) names the open efforts. Read no planning file yet.
 
    - If the session is on no effort, the request belongs to another effort
-     or fits no open effort, the effort is `waiting`, or the index shows an
+     (also one listed under another checkout) or fits no open effort, the effort is `waiting`, or the index shows an
      open effort untouched for 7 days or more: read `branches.md` (next to
      this file) section "Choose or start an effort" before reading any
      effort's files.

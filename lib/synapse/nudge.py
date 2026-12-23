@@ -417,11 +417,20 @@ def digest_line(paths) -> str:
 
 def effort_start(paths, sid: str, data: dict) -> str:
     """SessionStart: claim a /clear handoff, bind an unbound session to the only open
-    effort (effort.auto_bind, never over an existing binding), then the index. Never raises."""
+    effort (effort.auto_bind, never over an existing binding), then the index. A checkout
+    with no planning folder gets only the other checkouts' efforts. Never raises."""
     try:
         cwd = data.get("cwd")
-        root = paths.work_root(Path(cwd)) if isinstance(cwd, str) and cwd else None
-        if root is None or not paths.efforts_dir(root).is_dir():
+        if not isinstance(cwd, str) or not cwd:
+            return ""
+        root = paths.work_root(Path(cwd))
+        if root is None:
+            git = paths.find_upwards(Path(cwd), ".git")
+            if not git or not any(paths.efforts_dir(s).is_dir() for s in paths.sibling_roots(git.parent)):
+                return ""
+            import effort
+            return effort.fresh_index_text(cwd)
+        if not paths.efforts_dir(root).is_dir():
             return ""
         import effort   # only a project with efforts pays for the import
         if data.get("source") == "clear" and paths.bound_effort(root, sid) is None:

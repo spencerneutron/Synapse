@@ -9,7 +9,7 @@ resolves, and the conflicts INSTALL.md lists: same-named skills, competing
 always-on rules, other Stop, PreCompact, PreToolUse, PostToolUse and SessionEnd hooks, the
 auto-compact window (and where Synapse's marks land for it), an output style,
 hooks disabled by settings, an old V1/v1.5 install, an unignored
-.claude-work/, and the project's effort folders. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
+.claude-work/, a linked .claude-work/, and the project's effort folders. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
 """
 
 import argparse
@@ -721,6 +721,24 @@ def check_gitignore(rep: Report, project_dir: Path) -> None:
             return
 
 
+def check_work_link(rep: Report, project_dir: Path) -> None:
+    """Read-only: planning folders that are links (symlink or Windows junction) or
+    lead out of the checkout. Parent folders of the checkout may be links."""
+    root = paths.work_root(project_dir) or project_dir
+    real_root = os.path.realpath(root)
+    for parts in ((".claude-work",), (".claude-work", "current"), (".claude-work", "efforts")):
+        path = Path(root).joinpath(*parts)
+        target = os.path.realpath(path)
+        # Resolved paths, not os.path.isjunction: that needs Python 3.12.
+        if os.path.normcase(target) == os.path.normcase(os.path.join(real_root, *parts)):
+            continue
+        rep.add("warn", "work-link", f"{tilde(path)} is a link or leads out of the checkout "
+                f"(to {tilde(target)}); auto mode prompts for every write through it",
+                "remove the link itself (its target stays), then run: synapse effort take <slug>")
+        if len(parts) == 1:   # what is inside goes through the same link
+            return
+
+
 # ---------- Efforts ----------
 
 CLOSING_STALE_S = 3600        # a .closing claim this old is a crashed close
@@ -845,6 +863,7 @@ def run(project_dir: Path) -> Report:
     check_subagent_models(rep, project_dir)
     check_old_installs(rep, project_dir, r)
     check_gitignore(rep, project_dir)
+    check_work_link(rep, project_dir)
     check_efforts(rep, project_dir)
     return rep
 

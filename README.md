@@ -65,6 +65,15 @@ synapse effort migrate            # propose a split of an existing large PLAN.md
 
 New planning in a project with no planning files starts an effort folder, and a session in a project with exactly one open effort and no planning files in `current/` is put on it at start. A project that already has `.claude-work/current/` files works as before and is not moved. `done` and `cancel` run only on your word. Design: [docs/design/effort-folders.md](docs/design/effort-folders.md).
 
+**Other checkouts.** Each checkout (the main one and every git worktree) has its own `.claude-work/`. To work on an effort that another checkout holds, take a copy:
+
+```
+synapse effort take <slug> [--from <checkout name>]
+synapse effort return [<slug>]
+```
+
+A checkout with no `.claude-work` is told at session start which efforts the others hold. `take` copies the open effort here, marks the source as in use here and binds the session. `return` brings the changes back, clears the mark and retires the local copy. Changes are also synced back at `synapse checkpoint --stamp` and at session end. The session-end sync covers only the effort the session is on and has a time limit, so run `synapse effort return` before you delete a worktree: that is the reliable way. A file deleted in the copy stays in the source, and the sync names it. `done` or `cancel` on a taken copy closes the source too; it refuses when the source has file changes of its own (run `return`, then close it there). In the source, both refuse while the copy is open elsewhere. Two limits: when a file changed on both sides, nothing is written and the files are listed, for you to settle; and the planning files are git-ignored, so deleting a worktree before the return loses whatever was not synced. `take` and the sync refuse a source whose effort folder is reached through a link: replace the link there with the real folder, or work in that checkout. Do not link one checkout's `.claude-work` into another: in auto mode Claude Code prompts for every write through the link, and `synapse doctor` warns about it.
+
 ## What runs without you
 
 | Hook | What it does |
@@ -75,7 +84,7 @@ New planning in a project with no planning files starts an effort folder, and a 
 | PostToolUse, PostToolUseFailure | Below that threshold, a reminder at the same counts; a context-size line at 60% and 90% of the window; once per session, after more than 5 implementer briefs on Fable or 10 on Opus, and from 100,000 tokens of context on, a suggestion to give the rest of a long workstream to a `synapse:deputy` (on a smaller model, to tell you about switching to Opus) |
 | Stop | The emission contract, with one rewrite; a checkpoint ask once at 60% and once at 90% of the window; a hold while a dispatched sub-agent is still running, once until your next prompt, a new dispatch or a compaction (skipped when the final message names the wait and the agent, or an earlier one did and this one does not start with a claim of finished work) |
 | PreCompact | Guidance for the compaction summary: what to keep, which planning files exist, where the resume state is |
-| SessionEnd | The failsafe archive of the working files at exit, `/clear` and `/resume`, with no model call |
+| SessionEnd | The failsafe archive of the working files at exit, `/clear` and `/resume`, with no model call; then a time-limited sync of a taken effort back to its checkout |
 
 Rules in a prompt decay as the context fills; hooks hold at any context size, which is why the contract, the gate and the archive are enforced rather than requested. [docs/architecture.md](docs/architecture.md#operating-principles) states the principles.
 

@@ -13,7 +13,9 @@ then puts the stamp line right after the "## Resume"
 heading in EXECUTION.md, replacing an earlier stamp inside that section only.
 Every other byte is kept, line endings included. The write is atomic. If the
 file or the heading is missing, it says so on stderr, exits 1, and writes
-nothing. Stdlib only.
+nothing. An effort taken from another checkout (`synapse effort take`) is synced
+back to it before the stamp and again after it; a sync conflict exits 1, with
+the stamp written. Stdlib only.
 """
 
 import os
@@ -97,6 +99,16 @@ def main(argv: list[str]) -> int:
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
     folder = paths.find_work_dir(cwd, session_id=sid, effort=slug)
     unbound = bool(efforts) and slug is None and folder == paths.work_dir(root)
+    taken = folder.name if root and folder.parent == paths.efforts_dir(root) else None
+    # before the stamp: a copy made to match its source must still match when it is compared
+    first = sync_taken(root, taken) if taken else None
+    code = stamp_folder(cwd, folder, unbound, efforts)
+    if not taken:
+        return code
+    return max(code, report_sync(root, taken, first, stamped=code == 0))
+
+
+def stamp_folder(cwd: Path, folder: Path, unbound: bool, efforts: list[str]) -> int:
     target = folder / "EXECUTION.md"
     link = target
     target = Path(os.path.realpath(target)) if target.is_symlink() else target
@@ -140,6 +152,33 @@ def main(argv: list[str]) -> int:
         print(f"note: this session is on no effort; stamped .claude-work/current/EXECUTION.md "
               f"(open efforts: {', '.join(efforts)})")
     return 0
+
+
+def sync_taken(root, slug: str) -> dict | Exception:
+    """Sync a taken copy back to its checkout; an ordinary effort does nothing."""
+    try:
+        import effort_take
+        return effort_take.sync(root, slug)
+    except Exception as e:
+        return e
+
+
+def report_sync(root, slug: str, first, stamped: bool) -> int:
+    """Send the new stamp after the first sync, and say what both did."""
+    out = first
+    if stamped and isinstance(first, dict) and first["state"] == "ok":
+        out = sync_taken(root, slug)
+        if isinstance(out, dict):
+            out["written"] = list(dict.fromkeys(first["written"] + out["written"]))
+    if not isinstance(out, dict):
+        print(f"error: the sync to the other checkout failed: {out}", file=sys.stderr)
+        return 1
+    if out["state"] == "ordinary":
+        return 0
+    import effort_take
+    conflict = out["state"] == "conflict"
+    print("\n".join(effort_take.report(out)), file=sys.stderr if conflict else sys.stdout)
+    return 1 if conflict else 0
 
 
 if __name__ == "__main__":

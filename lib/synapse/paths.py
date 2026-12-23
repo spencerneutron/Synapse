@@ -434,6 +434,21 @@ def effort_file(root, slug: str) -> Path:
     return effort_meta(effort_dir(root, slug))
 
 
+def effort_base(folder) -> Path:
+    """In a copy made by `synapse effort take`: the hashes of what was copied."""
+    return Path(folder) / ".base.json"
+
+
+def take_conflict(take_id: str) -> Path:
+    """An unresolved sync conflict between a taken copy and its source."""
+    return home() / "state" / f"take-conflict-{_safe_id(take_id)}.json"
+
+
+def take_unfinished(take_id: str) -> Path:
+    """A session-end sync of a taken copy that has not finished."""
+    return home() / "state" / f"take-unfinished-{_safe_id(take_id)}.json"
+
+
 def effort_claim(root, slug: str) -> Path:
     """The claim a close holds while it runs (created with O_EXCL)."""
     return effort_dir(root, slug) / ".closing"

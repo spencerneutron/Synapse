@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.12.1 — 2026-12-22 — Efforts across checkouts
+
+No store schema change. A git worktree whose `.claude-work` was a link to the
+main checkout's stopped keepers and deputies in auto mode: Claude Code prompts
+for every write that resolves outside the working directories. Efforts are now
+copied between checkouts instead. Update with
+`claude plugin update synapse@synapse` and start new sessions.
+
+### Added
+
+- **`synapse effort take <slug>` and `synapse effort return`.** `take` copies an
+  open effort from another checkout of the repository into this one, marks the
+  source as in use and binds the session (`--from <checkout name>` names the
+  source). `return` brings the changes back, clears the mark and retires the
+  local copy. Changes are also synced back at `synapse checkpoint --stamp` and at
+  session end; a file deleted in the copy stays in the source, and the sync names
+  it. `done` or `cancel` on a taken copy closes the source; it refuses when the
+  source has file changes of its own, and in the source it refuses while the
+  effort is in use elsewhere. A checkout with no `.claude-work` lists the other
+  checkouts' open efforts at session start and in `synapse effort list`.
+  **Limits:** when a file changed on both sides, nothing is written and the files
+  are listed. The session-end sync covers only the effort the session is on and
+  has a time limit, and planning files are git-ignored: run
+  `synapse effort return` before deleting a worktree, which is the reliable way.
+  A source whose effort folder is reached through a link is refused: replace the
+  link with the real folder, or work in that checkout.
+  A taken copy whose `effort.json` is missing is not synced or returned, and
+  worktrees made with `git worktree add --relative-paths` are not found as other
+  checkouts.
+- **`synapse doctor`** warns when `.claude-work`, or `current/` or `efforts/` in
+  it, is a symlink or a Windows junction, or leads out of the checkout.
+- `--auto` for `tools/live-check-keeper.sh` and `tools/live-check-deputy.sh`:
+  auto mode with no write pre-allowed, graded on the first state file write.
+
+### Changed
+
+- `/synapse:plan-session` takes an effort listed under another checkout with
+  `take`, and never links or writes there. The keeper and the deputy report a
+  state file that needs a permission as a blocker.
+
+### Checked, and not
+
+- The `--auto` live checks have not been run.
+- Nothing was run on a real Windows machine; CI runs the unit tests there.
+
 ## 2.12.0 — 2026-12-22 — Long-lived roles: a keeper and a deputy
 
 No store schema change. In a large session, every report, fix round and status

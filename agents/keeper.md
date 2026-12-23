@@ -55,6 +55,9 @@ so.
 
 ## State file
 
+The state file must be in a real folder of your checkout; if its first write needs a
+permission that the user must answer, report that as a blocker.
+
 A fresh keeper must be able to go on from this file alone. The brief names its
 path; if not, use `keeper-<stream>.md` in the project's
 `.claude-work/efforts/<slug>/` (the effort in the brief) or
