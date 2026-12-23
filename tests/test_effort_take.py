@@ -520,6 +520,64 @@ class ReviewTests(TakeBase):
         self.assertEqual(effort.fresh_index_text(self.wt), "")
 
 
+    def test_take_id_wins_over_the_recorded_path(self):
+        src = self.worktree("source tree")
+        os.rename(self.proj / ".claude-work", src / ".claude-work")
+        copy = self.taken()
+        moved = self.proj.parent / "source moved"
+        os.rename(src, moved)
+        admins = self.proj / ".git" / "worktrees"
+        admin = next(a for a in admins.iterdir() if a.name.startswith("source tree"))
+        (admin / "gitdir").write_text(str(moved / ".git") + "\n", encoding="utf-8")
+        self.worktree("source tree")   # a new worktree at the old path
+        (copy / "NOTES.md").write_bytes(b"after")
+        r = self.cli("return", "alpha", cwd=self.wt)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((paths.effort_dir(moved, "alpha") / "NOTES.md").read_bytes(), b"after")
+
+    def test_moved_holder_with_a_new_worktree_at_its_old_path(self):
+        self.taken()
+        moved = self.proj.parent / "holder moved"
+        os.rename(self.wt, moved)
+        admin = next((self.proj / ".git" / "worktrees").iterdir())
+        (admin / "gitdir").write_text(str(moved / ".git") + "\n", encoding="utf-8")
+        self.worktree("work tree")
+        mark = effort_take.holder(self.proj, "alpha", self.meta("alpha"))
+        self.assertEqual(mark["name"], "holder moved")
+        twin = self.worktree("twin")
+        shutil.copytree(moved / ".claude-work", twin / ".claude-work")
+        meta = self.meta("alpha")
+        for at in (moved, twin):   # two with the id: the one at the recorded path
+            recorded = {**meta, "in_use_by": {**meta["in_use_by"], "path": str(at)}}
+            self.assertEqual(Path(effort_take.holder(self.proj, "alpha", recorded)["path"]), at)
+
+    def test_an_unreadable_file_stops_return_and_done(self):
+        copy = self.taken()
+        (copy / "only.md").write_bytes(b"only version")
+        real = effort_take._state
+
+        def state(folder, rel):
+            return "?" if folder == copy and rel == "only.md" else real(folder, rel)
+
+        with mock.patch.object(effort_take, "_state", state):
+            for call in (lambda: effort_take.release(self.wt, "alpha"),
+                         lambda: effort_take.close_copy(self.wt, "alpha", "done", "")):
+                with self.assertRaisesRegex(effort.EffortError, "could not read only.md"):
+                    call()
+            self.assertEqual(effort_take.sync(self.wt, "alpha")["state"], "ok")
+        self.assertTrue((copy / "only.md").is_file())
+        self.assertEqual(self.meta("alpha")["status"], "active")
+        self.assertIn("in_use_by", self.meta("alpha"))
+
+    def test_linked_source_is_not_offered_and_the_refusal_says_what_to_do(self):
+        self.move_away(self.proj / ".claude-work", "elsewhere")
+        text = effort.fresh_index_text(self.wt)
+        self.assertNotIn("synapse effort take", text)
+        self.assertIn("its folder is a link, so work there", text)
+        self.assertIn("Replace the link in proj with the real folder, or work in that checkout",
+                      self.take().stderr)
+
+
 class ReturnAndCloseTests(TakeBase):
     def test_take_return_take(self):
         copy = self.taken()

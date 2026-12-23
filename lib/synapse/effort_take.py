@@ -141,26 +141,29 @@ def _holds(checkout, slug: str, take_id) -> bool:
                 and _dict(copy.get("taken_from")).get("id") == take_id)
 
 
+def _at(found: list, path: str) -> Path | None:
+    """Of the checkouts that carry a take id, the one at the recorded path, else the first."""
+    return next((s for s in found if paths.same_path(s, path)), found[0] if found else None)
+
+
 def holder(root, slug: str, meta: dict) -> dict | None:
     """The `in_use_by` mark of a source effort in `root`, while another checkout
-    has the open copy with that take id. A holder that was moved is found by
-    that id, and the mark returned names where it is now."""
+    has the open copy with that take id. It is looked up by that id, then by the
+    recorded path, and the mark returned names where it is now."""
     u = _dict(meta.get("in_use_by"))
     p = u.get("path")
     if not p:
         return None
     try:
-        if _exists(p):
-            if paths.same_path(p, root):
-                return None
+        s = _at([s for s in paths.sibling_roots(root) if _holds(s, slug, u.get("id"))], p)
+        if s is not None:
+            return u if paths.same_path(s, p) else {**u, "name": s.name, "path": str(s)}
+        if _exists(p) and not paths.same_path(p, root):
             if _holds(p, slug, u.get("id")):
                 return u
             # there but unreadable for now: still in use
             if effort.read(p, slug) is None and paths.effort_dir(p, slug).is_dir():
                 return u
-        for s in paths.sibling_roots(root):
-            if _holds(s, slug, u.get("id")):
-                return {**u, "name": s.name, "path": str(s)}
     except OSError:
         return None
     return None
@@ -176,14 +179,15 @@ def source_of(root, slug: str, meta: dict) -> tuple[str, Path | None, dict | Non
     """For a copy: ("ok", source root, source meta), ("gone", ...) when no other
     checkout has the open effort any more, ("linked", ...) when the source's
     folder is a link or leads out of its checkout, or ("released", ...) when the
-    source is no longer in use by this copy. A source checkout that was moved is
-    found by the take id."""
+    source is no longer in use by this copy. The source checkout is looked up by
+    the take id, then by the recorded path."""
     t = _dict(meta.get("taken_from"))
     sibs = paths.sibling_roots(root)
-    src = next((s for s in sibs if paths.same_path(s, t.get("path", ""))), None)
+    recorded = t.get("path", "")
+    src = _at([s for s in sibs
+               if _dict(_dict(effort.read(s, slug)).get("in_use_by")).get("id") == t.get("id")], recorded)
     if src is None:
-        src = next((s for s in sibs
-                    if _dict(_dict(effort.read(s, slug)).get("in_use_by")).get("id") == t.get("id")), None)
+        src = next((s for s in sibs if paths.same_path(s, recorded)), None)
     if src is None:
         return "gone", None, None
     smeta = effort.read(src, slug)
@@ -288,7 +292,8 @@ def _mode(path: Path) -> int | None:
 def sync(root, slug: str, budget_s: float | None = None, closing: bool = False) -> dict:
     """Write what changed only in the copy back to its source. The result's
     "state" is "ordinary" (not a taken copy), "gone", "released", "busy" (the
-    source is being closed), "slow" (over budget_s; the next sync finishes),
+    source is being closed), "slow" (over budget_s; a sync without a time
+    limit finishes it),
     "conflict" or "ok". With `closing`, a source with file changes of its own is
     "diverged" and nothing is written. Safe to kill at any point."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
@@ -437,7 +442,8 @@ def report(out: dict) -> list[str]:
         return [f"note: the effort in {name} is no longer in use by this copy; nothing was synced"]
     if out["state"] == "linked":
         return [f"note: the effort folder in {name} is a link or leads out of that checkout; "
-                "nothing was synced"]
+                f"nothing was synced. Replace the link in {name} with the real folder, or work in "
+                "that checkout"]
     if out["state"] == "busy":
         return [f"note: the effort in {name} is being closed; nothing was synced"]
     if out["state"] == "conflict":
@@ -552,7 +558,8 @@ def take(root: Path, slug: str, wanted: str | None) -> tuple[str, list[str]]:
     src, meta, name = _choose(root, slug, wanted)
     if not _source_inside(src, slug):
         raise EffortError(f"the effort folder in {name} is a link or leads out of that checkout; "
-                          "nothing taken")
+                          f"nothing taken. Replace the link in {name} with the real folder, or work in "
+                          "that checkout")
     if base_of(src, slug, meta):
         state, origin, _ = source_of(src, slug, meta)
         if state == "ok" and not paths.same_path(origin, root):
@@ -606,6 +613,12 @@ def take(root: Path, slug: str, wanted: str | None) -> tuple[str, list[str]]:
 
 # ---- return and close ------------------------------------------------------
 
+def _need_readable(out: dict) -> None:
+    """The copy is about to be retired: a file that was not read has no other version."""
+    if out["unreadable"]:
+        raise EffortError(f"could not read {', '.join(out['unreadable'])} in this checkout, so it was not "
+                          f"synced to {out['name']}; nothing more changed. Make it readable and run this again")
+
 def release(root, slug: str) -> list[str]:
     """Sync a copy, retire it to _closed/ (nothing is deleted) and clear the
     source's in-use mark. Returns lines to print; raises with nothing changed on
@@ -626,6 +639,7 @@ def release(root, slug: str) -> list[str]:
                           "it stays here as an ordinary effort")
     if out["state"] != "ok":
         raise EffortError("\n".join(report(out)).removeprefix("note: "))
+    _need_readable(out)
     base = f"{datetime.now():%Y-%m-%d-%H%M}-{slug}-returned"
     target, n = paths.closed_dir(root) / base, 2
     while os.path.lexists(target):
@@ -652,6 +666,7 @@ def close_copy(root, slug: str, status: str, reason: str) -> tuple[dict, list[st
     if not meta or not base_of(root, slug, meta):
         return None
     synced = sync(root, slug, closing=True)
+    _need_readable(synced)
     if synced["state"] == "diverged":
         name = synced["name"]
         raise EffortError(f"{name} has changes of its own that closing here would leave out of the archive: "

@@ -341,18 +341,21 @@ def _listed_here(mine: list[dict], checkout, e: dict) -> bool:
 
 
 def _sibling_lines(root, now: float, mine: list[dict]) -> list[str]:
+    import effort_take
     rows = []
     for s in paths.sibling_roots(root):
         for e in open_efforts(s):
             if not _listed_here(mine, s, e):
-                rows.append((e["touched"], s.name, e))
+                rows.append((e["touched"], s.name, e, effort_take._source_inside(s, e["slug"])))
     if not rows:
         return []
     rows.sort(key=lambda r: r[0], reverse=True)
-    lines = ["Other checkouts of this repository (their own folders; take an effort "
-             "into this one with `synapse effort take <slug>`):"]
-    for touched, name, e in rows[:5]:
-        lines.append(f"- {name}: {e['slug']} [{e['status']}] {_clip(e.get('title'))} ({_age(now - touched)})")
+    offer = ("take an effort into this one with `synapse effort take <slug>`"
+             if any(r[3] for r in rows) else "work on an effort there")
+    lines = [f"Other checkouts of this repository (their own folders; {offer}):"]
+    for touched, name, e, takeable in rows[:5]:
+        lines.append(f"- {name}: {e['slug']} [{e['status']}] {_clip(e.get('title'))} ({_age(now - touched)}"
+                     f"{'' if takeable else '; its folder is a link, so work there'})")
     if len(rows) > 5:
         lines.append(f"- and {len(rows) - 5} more")
     return lines

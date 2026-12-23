@@ -24,6 +24,8 @@ copied between checkouts instead. Update with
   are listed. The session-end sync covers only the effort the session is on and
   has a time limit, and planning files are git-ignored: run
   `synapse effort return` before deleting a worktree, which is the reliable way.
+  A source whose effort folder is reached through a link is refused: replace the
+  link with the real folder, or work in that checkout.
   A taken copy whose `effort.json` is missing is not synced or returned, and
   worktrees made with `git worktree add --relative-paths` are not found as other
   checkouts.
