@@ -179,5 +179,13 @@ Keep its output on real projects out of this repo.
 
 ## Release
 
-Bump `version` in `.claude-plugin/plugin.json` (users receive updates only
-when it changes), add a CHANGELOG entry, then tag with `claude plugin tag`.
+1. Bump `version` in `.claude-plugin/plugin.json`. Users receive updates only
+   when it changes.
+2. Add the CHANGELOG entry.
+3. Merge.
+4. Tag the merge commit on main with `claude plugin tag --push`.
+
+The pushed tag makes `.github/workflows/release.yml` publish a GitHub release
+from that version's CHANGELOG section. The title comes from the heading
+`## <version> — <date> — <title>`. Releases are for people. Claude Code reads
+only `version`.

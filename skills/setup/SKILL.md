@@ -53,7 +53,12 @@ config and venv.
 
 4. **Check.** Run `synapse doctor` and walk the user through each `warn` or
    `error` line. Fix nothing it reports outside the Synapse home without the
-   user's explicit go-ahead; most fixes there are the user's call.
+   user's explicit go-ahead; most fixes there are the user's call. If it
+   reports `auto-update` off, tell the user once and offer the toggle (`/plugin`,
+   Marketplaces, `synapse`; see INSTALL.md "Auto-update"). If the row names a
+   variable, resolve that first: the toggle is hidden until then. If `/plugin`
+   shows no Marketplaces list (the desktop app may not), the user runs `claude`
+   in a terminal and does it there. Never turn it on without their yes.
 
 5. **Import old memory (when doctor reports `old-install`).** Show the plan
    first with `synapse migrate --from "<dir>" --dry-run`. If the user agrees,

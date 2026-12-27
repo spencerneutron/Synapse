@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.14.0 — 2026-12-27 — Updates you can notice
+
+No store schema change. Claude Code does not update a third-party plugin by
+itself unless the user turns that on, and it shows no notice of a new version.
+Synapse now says so. Update with `claude plugin update synapse@synapse` and
+start new sessions.
+
+### Added
+
+- **An install step for auto-update.** INSTALL.md and the README say how to turn
+  it on for the `synapse` marketplace, and what that means: new releases, hooks
+  included, then run without a review by you. `/synapse:setup` offers it when
+  doctor reports it off, and never sets it without a yes.
+- **`synapse doctor` reports it.** The new `auto-update` row says whether
+  auto-update is on, off, or blocked by an environment variable, and where that
+  is set. For a managed marketplace with no value it says the default depends on
+  the Claude Code version. In a desktop session, the app's own
+  `DISABLE_AUTOUPDATER` does not count. It reads local settings only and makes
+  no network call.
+- **GitHub releases.** A pushed version tag publishes a release with that
+  version's section of this file, so people who watch the repo's releases get a
+  notice. Claude Code does not read releases: it compares `version` in
+  `plugin.json`. Earlier versions get no release.
+
 ## 2.13.1 — 2026-12-27 — Messages to a waiting agent
 
 No store schema change. Fixes what can be fixed here of issue 54: a message to

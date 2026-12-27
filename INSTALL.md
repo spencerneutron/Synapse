@@ -139,6 +139,32 @@ Obsidian for the user; point them to it.
 **Expected:** the last lines read `memory features ready` (or a short list of
 what is missing) and `next: synapse doctor`.
 
+### Auto-update (optional, ask first)
+
+Claude Code does not auto-update third-party marketplaces such as `synapse`
+unless the user turns it on. *Ask* whether they want that, and tell them what
+they agree to: new Synapse releases, hooks included, then run without their
+review.
+
+If the `auto-update` row of `synapse doctor` names a variable, resolve that
+first: the `/plugin` toggle is hidden until then. The desktop app's own
+`DISABLE_AUTOUPDATER` does not block plugin updates, but setting it yourself
+does.
+
+On a yes, the user types `/plugin`, opens Marketplaces, selects `synapse` and
+turns on auto-update. If `/plugin` does not open a Marketplaces list there (the
+desktop app may not), they run `claude` in a terminal and do it there. Or, on
+their explicit yes, back up `~/.claude/settings.json` and add
+`"autoUpdate": true` to the existing `extraKnownMarketplaces.synapse` entry.
+
+Claude Code then checks after the first message of an interactive session,
+within about ten minutes. A new version loads at `/reload-plugins` or the next
+start. After a release that changes the store schema, `synapse setup` must run
+once; until then `synapse recall` stops with a message that says to run it, and
+recall hints stay silent.
+
+**Expected:** `synapse doctor` shows `auto-update` as `ok`.
+
 ## 5. Verify (`/synapse:doctor`, read-only)
 
 Run `/synapse:doctor`, or `synapse doctor`. Doctor changes nothing except
@@ -374,7 +400,7 @@ background sync off.
 | Location | What | Written by |
 |----------|------|------------|
 | `~/.claude/plugins/` | The plugin itself | Claude Code's installer |
-| `~/.claude/settings.json` | `enabledPlugins`, `extraKnownMarketplaces` entries | Claude Code's installer |
+| `~/.claude/settings.json` | `enabledPlugins`, `extraKnownMarketplaces` entries; `autoUpdate` only if the user turns auto-update on | Claude Code's installer and `/plugin` |
 | `~/.claude/synapse/` | Config, stores (archives + `vectors.db`), venv, `state/` (which hints a session has seen, pruned after 7 days; the nudge hook's call counters, one small file per session, pruned after a day; each team's last sync), `shared/<team>/` (a git team's clone and every team's index), `launcher-cache` (the Python interpreter the hooks start, so a hook does not search for one each time; any `synapse` command and every hook can write it, doctor included) | `synapse setup`, `archive`, `extract`, `migrate`, `shared`, the hooks |
 | A folder team's synced folder | `Decisions/`, `Patterns/`, `Facts/`, `Retracted/`, `.synapse-team.toml` | `synapse shared init`, `/synapse:share`, `synapse shared retract` |
 | `<project>/.claude-work/current/` | `PLAN.md`, `EXECUTION.md` (a project that already has them, or when `synapse` cannot run) | The agent, during structured work |
@@ -386,9 +412,11 @@ background sync off.
 
 ## Update
 
-Third-party marketplaces do not auto-update unless the user enables it in
-`/plugin` under Marketplaces. To update by hand, one command refreshes the
-marketplace and the plugin:
+With [auto-update](#auto-update-optional-ask-first) on, Claude Code installs
+new versions itself, and after a schema change step 2 below still applies.
+With it off, new versions do not install and Claude Code shows no notice. To
+hear of each release, watch the GitHub repo (Watch > Custom > Releases). To
+update by hand, one command refreshes the marketplace and the plugin:
 
 ```bash
 claude plugin update synapse@synapse

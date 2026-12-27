@@ -9,7 +9,8 @@ resolves, and the conflicts INSTALL.md lists: same-named skills, competing
 always-on rules, other Stop, PreCompact, PreToolUse, PostToolUse and SessionEnd hooks, the
 auto-compact window (and where Synapse's marks land for it), an output style,
 hooks disabled by settings, an old V1/v1.5 install, an unignored
-.claude-work/, a linked .claude-work/, and the project's effort folders. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
+.claude-work/, a linked .claude-work/, the project's effort folders, and whether
+Claude Code auto-updates the synapse marketplace. It changes nothing except the launcher's own `launcher-cache`. Exit code 1 when any check is an error.
 """
 
 import argparse
@@ -846,6 +847,98 @@ def check_namesake(rep: Report, project_dir: Path) -> None:
                     "the Synapse.org connector is available directly)")
 
 
+UPDATE_BLOCKERS = ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+
+
+def check_auto_update(rep: Report, project_dir: Path) -> None:
+    """Whether Claude Code auto-updates the `synapse` marketplace (no network call).
+
+    A settings file's `autoUpdate` on extraKnownMarketplaces.synapse beats the one
+    in known_marketplaces.json; the default for a third-party marketplace is off.
+    Silent when the marketplace is unknown (--plugin-dir) or a local directory.
+    Read-only; a missing, unreadable or odd-shaped file is skipped silently.
+    """
+    def load(path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    entries: list[tuple[dict, Path]] = []   # the synapse entries, highest precedence first
+    envs: list[tuple[str, dict]] = []      # the same order for env variables
+    for path in reversed(autocompact.settings_files(project_dir)):
+        data = load(path)
+        markets = data.get("extraKnownMarketplaces")
+        if isinstance(markets, dict) and isinstance(markets.get("synapse"), dict):
+            entries.append((markets["synapse"], path))
+        if isinstance(data.get("env"), dict):
+            envs.append((f"env of {tilde(path)}", data["env"]))
+    envs.append(("the environment", dict(os.environ)))
+    path = claude_dir() / "plugins" / "known_marketplaces.json"
+    known = load(path).get("synapse")
+    if isinstance(known, dict):
+        entries.append((known, path))
+    if not entries:
+        return
+    source = (known if isinstance(known, dict) else entries[0][0]).get("source")
+    if isinstance(source, dict) and source.get("source") == "directory":
+        return   # a local folder loads in place: there is nothing to update
+
+    def decided_by(name: str) -> tuple[str, str]:
+        """(where, value) from the first source that defines `name`, else ("", "").
+        Settings files come first: Claude Code exports their env into the process."""
+        return next(((where, str(env[name])) for where, env in envs if name in env), ("", ""))
+
+    def is_set(value: str) -> bool:
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+
+    def blocker() -> str:
+        """"NAME in WHERE" for the variable that turns plugin auto-update off, or ""."""
+        if is_set(decided_by("FORCE_AUTOUPDATE_PLUGINS")[1]):
+            return ""
+        for name in UPDATE_BLOCKERS:
+            where, value = decided_by(name)
+            # The desktop app sets this one for its own updater; plugins still update.
+            if (name == "DISABLE_AUTOUPDATER" and where == "the environment"
+                    and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop"):
+                continue
+            # Any non-empty value of the third counts, even "0".
+            if value != "" if name == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" else is_set(value):
+                return f"{name} in {where}"
+        return ""
+
+    on, where = next(((e["autoUpdate"], p) for e, p in entries if isinstance(e.get("autoUpdate"), bool)),
+                     (None, None))
+    if on:
+        state = f"on (set in {tilde(where)})"
+    elif where:
+        state = f"off (set in {tilde(where)})"
+    elif any(p == autocompact.MANAGED_SETTINGS.get(sys.platform) for _, p in entries):
+        state = ("not set for a managed marketplace (the default depends on the Claude Code "
+                 "version; announced in 2.1.331 to become on)")
+    else:
+        state = "off (Claude Code's default)"
+    by_hand = "or update by hand: claude plugin update synapse@synapse"
+    toggle = "/plugin > Marketplaces > synapse > auto-update"
+    missing = "new versions do not install and Claude Code shows no notice"
+    blocked = blocker()
+    if blocked:
+        unset = f"unset {blocked.split()[0]} or set FORCE_AUTOUPDATE_PLUGINS=1"
+        if on:
+            rep.add("info", "auto-update", f"{state} but blocked by {blocked}: {missing}",
+                    f"{unset}; {by_hand}")
+        else:
+            rep.add("info", "auto-update", f"{state}, and blocked by {blocked}: {missing}",
+                    f"first {unset} (the /plugin toggle is hidden until then), then turn it on: "
+                    f"{toggle}; {by_hand}")
+    elif on:
+        rep.add("ok", "auto-update", state)
+    else:
+        detail = f"{state}: {missing}" if state.startswith("off") else state
+        rep.add("info", "auto-update", detail, f"to turn it on: {toggle}; {by_hand}")
+
+
 def run(project_dir: Path) -> Report:
     rep = Report()
     try:
@@ -860,6 +953,7 @@ def run(project_dir: Path) -> Report:
     check_rules(rep, project_dir)
     check_settings(rep, project_dir)
     check_namesake(rep, project_dir)
+    check_auto_update(rep, project_dir)
     check_subagent_models(rep, project_dir)
     check_old_installs(rep, project_dir, r)
     check_gitignore(rep, project_dir)
