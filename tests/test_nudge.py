@@ -658,10 +658,11 @@ class NudgeTests(unittest.TestCase):
 
     def test_hooks_json_registers_post_tool_events(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
-        for event in ("PostToolUse", "PostToolUseFailure"):
+        # only a delivered SendMessage can draw the blocked-recipient line
+        for event, matcher in (("PostToolUse", MATCHER + "|SendMessage"), ("PostToolUseFailure", MATCHER)):
             with self.subTest(event=event):
                 self.assertEqual(len(hooks[event]), 1)
-                self.assertEqual(hooks[event][0]["matcher"], MATCHER)
+                self.assertEqual(hooks[event][0]["matcher"], matcher)
                 h = hooks[event][0]["hooks"][0]
                 self.assertTrue("py.sh\" --optional " in h["command"])
                 self.assertTrue(h["command"].endswith("nudge --hook"))

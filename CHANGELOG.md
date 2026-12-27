@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.13.1 — 2026-12-27 — Messages to a waiting agent
+
+No store schema change. Fixes what can be fixed here of issue 54: a message to
+a `synapse:deputy` that waits for its workers is read only when they have all
+returned. Update with `claude plugin update synapse@synapse` and start new
+sessions.
+
+### Changed
+
+- **The sender is told.** After the main session's `SendMessage` is queued,
+  the nudge hook looks whether the target has Agent calls without a result. If
+  so, one line says how many agents it waits for, not to count the message as
+  received, and the running workers with their ids (four at most). It never
+  blocks the message and holds for any agent with helpers.
+- **The deputy plans for it.** It does its own checks and notes before a
+  round, puts tasks of similar length in one round, and dispatches again a
+  call that a message cancelled. `plan-session` keeps with the session the
+  work that must be redirectable at any time.
+
+### Not fixed
+
+- Claude Code itself decides when a message is delivered. Background workers
+  stay banned: their results can go to the main session. Requested upstream:
+  [anthropics/claude-code#120961](https://github.com/anthropics/claude-code/issues/120961).
+- A send in the moment a round starts can draw no line. A message to a worker
+  that has just finished resumes it in the background, and its report goes to
+  the main session.
+- Calls block in the desktop app and headless. In the terminal they return at
+  once by default, so there is no line.
+
 ## 2.13.0 — 2026-12-23 — A longer cache for waiting roles, shorter reports
 
 No store schema change. Changes that came out of a real working session. Update
