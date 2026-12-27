@@ -351,8 +351,8 @@ class RetireTests(MigrateBase):
         out = json.loads(self.apply(self.propose()).stdout)
         self.put("PLAN.md", PLAN + b"- changed after the split\n")
         again = json.loads(self.cli_migrate("--retire-current").stdout)
-        self.assertNotEqual(again["snapshot_id"], out["snapshot_id"])
-        self.assertTrue(again["snapshot_id"].startswith(out["snapshot_id"]))   # -v2
+        # A new id: the first one with -v2, or a later minute when the clock moved on in between.
+        self.assertGreater(again["snapshot_id"], out["snapshot_id"])
         self.assertEqual((paths.closed_dir(self.proj) / f"{again['snapshot_id']}-current" / "PLAN.md").read_bytes(),
                          PLAN + b"- changed after the split\n")
 
