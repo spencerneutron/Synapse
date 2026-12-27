@@ -6,6 +6,7 @@ Called from nudge.handle; it never prints and never raises on its own account.
   last_usage(path)         tail-read a transcript for the newest main-session usage entry
   model_of_call(path, id)  the model that made one tool call (for the deputy guard in gate.py)
   newest_model(path)       the model of the main session's newest answer (for the same guard)
+  open_agent_calls(path)   the Agent calls of a sub-agent's newest answer that have no result yet
   window_for(...)          the context window for a session and where it came from
                            (Claude Code's auto-compact point when its settings set one)
   context_nudge(...)       PostToolUse: one line at 60% and 90% of the context window
@@ -115,6 +116,44 @@ def newest_model(transcript_path) -> str:
     except (OSError, ValueError):
         pass
     return ""
+
+
+def open_agent_calls(transcript_path: str) -> list:
+    """Ids, in call order, of the Agent calls in a sub-agent's newest answer that have no result yet:
+    the agent is blocked on them. One answer is split over several entries with one message id, so
+    reading stops at the first entry of an earlier answer: a call a crash orphaned there never counts.
+    A round is over, too, once text reached the agent after its newest answer (an interrupt, the
+    message that resumed it). Claude Code's own isMeta notes, which name no origin, do not count:
+    they are written while a round is open."""
+    done, calls, newest = set(), [], None
+    for line in _tail_lines(transcript_path):
+        if b'"user"' not in line and b'"assistant"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        msg = e.get("message") if isinstance(e, dict) else None
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if e.get("type") == "user":
+            results = [str(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"]
+            done.update(results)
+            text = isinstance(content, str) or any(b.get("type") == "text" for b in blocks)
+            if text and not results and newest is None and (not e.get("isMeta") or e.get("origin")):
+                return []
+        elif e.get("type") == "assistant":
+            mid = msg.get("id")
+            if newest is not None and mid != newest:
+                break
+            calls += [b["id"] for b in reversed(blocks) if b.get("type") == "tool_use"
+                      and b.get("name") in ("Agent", "Task") and isinstance(b.get("id"), str)]
+            if not isinstance(mid, str):
+                break   # no id to group by: this entry alone
+            newest = mid
+    return [c for c in reversed(calls) if c not in done]
 
 
 def _prompt_line(e) -> bool:

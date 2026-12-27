@@ -33,7 +33,7 @@ EXPECTED = {
 # its body gets its own, larger cap. The keeper and the deputy carry the reporting
 # contract and the state file's rules.
 BODY_CAP = 3000
-BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8500}
+BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8700}
 # These wait on builds, tests and workers for longer than the 5 minutes their cache lasts by default.
 HOUR_CACHE = {"implementer", "deputy", "verifier", "keeper"}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
@@ -315,6 +315,10 @@ class AgentTests(unittest.TestCase):
                      "the calls return together", '"Async agent launched"', "each result wakes you",
                      "never end with a deliverable or `Replace me:` while one runs", "wait for workers that still run",
                      "failed verification twice", "`Why Opus: <the reason>`",
+                     # no message is read while a round runs
+                     "You read no message until the round has returned",
+                     "do your own checks and notes before you start a round", "tasks of similar length in one round",
+                     "A call not run because a message came first: dispatch it again if the message leaves it valid",
                      # honest results
                      "A report is a claim", "Never weaken a test", "Name every open failure",
                      # workers over a replacement
@@ -335,6 +339,7 @@ class AgentTests(unittest.TestCase):
         # What the lead reads when `Replace me:` comes.
         self.assertIn("a routine step", fields["description"])
         self.assertIn("a question above the line does", fields["description"])
+        self.assertIn("It reads messages only between rounds.", fields["description"])
 
     def test_when_to_use_a_deputy_is_the_same_everywhere(self):
         import paths

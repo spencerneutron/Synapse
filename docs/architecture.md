@@ -95,7 +95,7 @@ it harvests finished agents' results from disk before anything is relaunched.
 | Hooks | `synapse archive --auto --hook` (SessionEnd) | Failsafe for a session that ends without `/synapse:end-session`: copies the session's planning folder (`.claude-work/current/` or its effort's folder) into the store as it stands at exit, `/clear` and a `/resume` switch: no model call, about 60 ms inside Claude Code's shared 1.5 s SessionEnd budget; skips when nothing changed; `[extract] on_exit = true` then starts a detached headless extraction (off by default). A session on an effort taken from another checkout then syncs it back, within a time limit of its own; an unfinished sync is named at the next session start |
 | Hooks | `synapse recall-hint` (UserPromptSubmit), `synapse pending --hook` and `synapse shared hook` (SessionStart) | Automatic recall hints, the extraction reminder, the count of notes automatic extraction wrote (`synapse extract review`), and the team sync (started in the background); all fail silently |
 | Hooks | `synapse compact-guide --hook` (PreCompact) | Tells the compaction summary what to keep and drop; defers to the user's `/compact` text; never blocks; fails silently |
-| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced; once per session, after many implementer briefs of the main session, one line suggesting a `synapse:deputy`, or below Opus a switch to Opus (see [When to use one](#when-to-use-a-deputy)). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
+| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced; once per session, after many implementer briefs of the main session, one line suggesting a `synapse:deputy`, or below Opus a switch to Opus (see [When to use one](#when-to-use-a-deputy)); after a `SendMessage` to an agent that waits for its own workers, one line saying so ([Waiting](#the-deputy)). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
 | CLI | `bin/synapse` → `lib/synapse/` | On the Bash PATH from any folder: `where`, `setup` (incl. `--autocompact`), `doctor`, `archive` (incl. `--auto --hook`), `recall`, `recall-check`, `recall-hint`, `pending`, `facts`, `compact-guide`, `nudge`, `gate`, `checkpoint`, `extract` (incl. `upgrade`, `supersede`, `check-candidates`, `review`), `vault`, `share` (`scrub`, `lint`, `add`), `shared` (`init`, `join`, `sync`, `status`, `retract`, `push`), `backfill`, `migrate`; `lib/py.sh` finds Python 3.11+ |
 | Resolver | `lib/synapse/paths.py` | The only code that decides locations: home, store, project, archive, DB, vault, the efforts folder and each session's effort binding |
 | Efforts | `lib/synapse/effort.py`, `effort_migrate.py` | `synapse effort`: one folder per effort under `.claude-work/efforts/<slug>/` with a CLI-written `effort.json` (status); a per-session binding file in `state/` so the hooks and `synapse archive` and `checkpoint` use the session's effort; `migrate` splits a large `current/PLAN.md`. The SessionStart nudge prints the index of open efforts, derived from the `effort.json` files |
@@ -269,11 +269,27 @@ once in each, by the deputy's last message:
 
 What does not work is `run_in_background: true` in a headless or SDK session: the
 deputy's turn ends (a wake), and each worker's result then goes to the lead (a wake
-each) and never to the deputy. The hook refuses it everywhere. A worker resumed with `SendMessage` runs in the background too, and
-outside the dispatch count, so a deputy may message only `main`, and each fix round is
-a new worker with the failure in its brief. A message to `main` reaches the lead
-while the deputy works on, so a milestone does not stop the workstream. A workstream
-without milestones wakes the lead once.
+each) and never to the deputy. The hook refuses it everywhere. In the desktop app a
+nested Agent call has no such parameter, and a sub-agent that ends its turn while a
+worker runs is made to hand back at once; the worker's result then goes to the main
+session. So background workers stay banned. A worker resumed with `SendMessage` runs
+in the background too, and outside the dispatch count, so a deputy may message only
+`main`, and each fix round is a new worker with the failure in its brief. A message to
+`main` reaches the lead while the deputy works on, so a milestone does not stop the
+workstream. A workstream without milestones wakes the lead once.
+
+A message to the deputy waits. An agent whose own Agent calls are open reads none
+until they have returned (three local desktop sessions, 2.1.355 to 2.1.358: of 156
+delivered messages to blocked deputies, 155 arrived within 5 s after the last call
+returned, none before). One that comes while a round is being started also cancels the
+calls not yet started. So after the main session's `SendMessage` is queued, `nudge.py`
+reads the target's transcript. If the newest answer has Agent calls without a result,
+one line says for how many agents it waits, that the message is not yet received, and
+names the running workers with their ids, so that a change to running work can go
+there too. It never blocks, checks no role, and is silent in the terminal, where by
+default calls return at once (they block in the desktop app and headless). Two limits:
+a send as a round starts can draw no line, and a message to a worker that has just
+finished resumes it in the background, with its report going to the main session.
 
 **Who may have one.** Only the main session, and only on Opus or above (Fable,
 Mythos). The lead still judges what a deputy brings back, and Synapse leaves that to

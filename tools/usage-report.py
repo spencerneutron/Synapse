@@ -151,6 +151,7 @@ NUDGES = (("digest line", re.compile(r"Synapse: a step over about")),
           ("role context cap", re.compile(r"Synapse: your context is about")),
           ("deputy suggestion", re.compile(r"Synapse: this session has now briefed \d+ implementers itself\. If")),
           ("Opus suggestion", re.compile(r"Synapse: this session has now briefed \d+ implementers itself\. On Opus")),
+          ("blocked recipient", re.compile(r"Synapse: \S+ is waiting for \d+ agents? it started")),
           ("idle cache", re.compile(r"Synapse: idle ")),
           ("recall hint", re.compile(r"Synapse recall \(automatic\)")),
           ("other Synapse", re.compile(r"Synapse")))

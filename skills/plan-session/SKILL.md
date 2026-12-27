@@ -127,6 +127,9 @@ Use this skill when:
      their reports would mix in your context.
    - Below Opus there is no deputy (a hook refuses it): brief the roles
      directly, whatever the size.
+   - Keep here work you must be able to redirect at any time, or a fixed number
+     of workers refilled one by one: in the desktop app a deputy reads messages
+     only between rounds.
    - Do not start a separate app session for implementation unless the user asks
      for one: it is hard to steer, it can change the same files, and the user
      loses track of which session holds what.

@@ -1,5 +1,5 @@
 """
-nudge.py — hook-time reminders for the main session (1-6, 9), the reviewer's helper line (7) and a
+nudge.py — hook-time reminders for the main session (1-6, 9, 10), the reviewer's helper line (7) and a
 long-lived role's context cap (8), in one process.
 
   synapse nudge --hook   # PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart
@@ -28,7 +28,8 @@ long-lived role's context cap (8), in one process.
    auto-compaction seen in the session; 0 turns 2 and 3 off),
    adds one line naming /synapse:checkpoint (advisory; gate.py's Stop gate
    blocks to ask for it). At most 3 times per session; re-armed when the
-   context drops below 60% (after a compaction).
+   context drops below 60% (after a compaction). The main session's SendMessage runs the hook
+   only for 10 and draws no context line.
 3. Prompt digest. On a person's prompt, one line (under 200 characters) saying
    a step over about five tool calls or three files is a brief for a role, and
    that the Stop hook checks the final message. [nudge] digest = false turns it
@@ -82,6 +83,14 @@ long-lived role's context cap (8), in one process.
    agent, and what the lead does itself. Verifiers and reviewers are not counted: a small change
    that is reviewed often is no workstream. Nor are hand-ins: whether a result arrives as one
    depends on where the session runs, and it names no role.
+10. Blocked recipient. In the desktop app and headless an agent's own Agent calls block it, so a
+   message to it is read only when they have all returned, though the sender is told it is queued
+   for the next tool round. After the main session's SendMessage to an agent whose own transcript
+   (see 8) shows Agent calls in its newest answer with no result yet, one line says so and names
+   those workers, from their agent-<id>.meta.json. It holds for every role. A resumed agent, a
+   name that is no agent id and a missing file get nothing. In the terminal such calls return at
+   once by default, with a result, so there is no line. A SendMessage is neither a hands-on call
+   nor a dispatch and draws no other line in the main session.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
@@ -682,6 +691,69 @@ def deputy_line(paths, sid: str, data: dict) -> str:
     return (DEPUTY_LINE if lead in gate.FRONTIER else SWITCH_LINE).format(n=count)
 
 
+BLOCKED_LINE = ("Synapse: {to} is waiting for {n} {agents} it started and reads your message only when {they} "
+                "returned. Do not count it as received.")
+WORKERS_LINE = (" If it changes work running now, send it to the worker doing that work as well "
+                "(one that has finished would start again): {workers}.")
+BLOCKED_NAMED = 4   # workers listed by name
+
+
+def _clip(value, limit: int) -> str:
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def _workers(folder: Path, calls: list) -> list:
+    """"<id> (<type>: <description>)" of the agents behind the open calls, in call order."""
+    found = {}
+    for f in folder.glob("agent-*.meta.json"):
+        aid = f.name[len("agent-"):-len(".meta.json")]
+        try:
+            meta = json.loads(f.read_text("utf-8"))
+            call = meta.get("toolUseId")
+            if call not in calls or not re.fullmatch(r"[A-Za-z0-9_-]+", aid):
+                continue
+        except Exception:
+            continue
+        kind = _clip(meta.get("agentType"), 40) or "agent"
+        what = _clip(meta.get("description"), 60)
+        found[call] = f"{aid} ({kind}: {what})" if what else f"{aid} ({kind})"
+    return [found[c] for c in calls if c in found]
+
+
+def blocked_line(data: dict) -> str:
+    """After the main session's SendMessage: a line when the recipient waits for its own workers (see 10)."""
+    response = data.get("tool_response")
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except ValueError:
+            response = None
+    response = response if isinstance(response, dict) else {}
+    if "resumedAgentId" in response:
+        return ""   # it was not running
+    pin, ti = response.get("pin"), data.get("tool_input")
+    to = pin.get("id") if isinstance(pin, dict) else None
+    if not isinstance(to, str):
+        to = ti.get("to") if isinstance(ti, dict) else None
+    path = agent_transcript({"transcript_path": data.get("transcript_path"), "agent_id": to})
+    if path is None or not os.path.isfile(path):
+        return ""
+    import continuation
+    calls = continuation.open_agent_calls(path)
+    if not calls:
+        return ""
+    n = len(calls)
+    line = BLOCKED_LINE.format(to=to, n=n, agents="agent" if n == 1 else "agents",
+                               they="it has" if n == 1 else "they have")
+    named = _workers(Path(path).parent, calls)
+    if named:
+        listed = named[:BLOCKED_NAMED]
+        more = f" and {n - len(listed)} more" if n > len(listed) else ""
+        line += WORKERS_LINE.format(workers=", ".join(listed) + more)
+    return line
+
+
 def count_call(paths, sid: str) -> int:
     path = paths.nudge_state(sid)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -797,6 +869,11 @@ def handle(data: dict) -> str:
     import paths
     import continuation
     if event in ("PostToolUse", "PostToolUseFailure"):
+        if data.get("tool_name") == "SendMessage" and not data.get("agent_id"):
+            try:   # no hands-on call and no dispatch: this line or nothing
+                return emit(event, blocked_line(data))
+            except Exception:
+                return ""
         if event == "PostToolUse":
             bind_from_edit(paths, data)
         if data.get("agent_id"):
