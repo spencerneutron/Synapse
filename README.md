@@ -17,6 +17,8 @@ claude plugin install synapse --marketplace spencerneutron/Synapse
 /synapse:doctor
 ```
 
+Claude Code does not update Synapse by itself unless you turn auto-update on; see [INSTALL.md](INSTALL.md#auto-update-optional-ask-first).
+
 [INSTALL.md](INSTALL.md) lists the requirements (Python 3.11+, Ollama with `nomic-embed-text`; Obsidian is optional, since notes can live in a plain folder), the preflight for an existing Claude Code setup, and the install forms for older Claude Code builds.
 
 ## A session

@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Read-only health and conflict check for Synapse — runtime (Python, venv, vector DB, Ollama, notes), where data resolves, and conflicts with the user's existing setup (same-named skills, competing rules, other Stop, PreCompact, PreToolUse, PostToolUse, and SessionEnd hooks, the auto-compact window, output styles, disabled hooks, old installs, unignored working files). Use after install, when Synapse misbehaves, or before changing the user's Claude Code setup.
+description: Read-only health and conflict check for Synapse — runtime (Python, venv, vector DB, Ollama, notes), where data resolves, and conflicts with the user's existing setup (same-named skills, competing rules, other Stop, PreCompact, PreToolUse, PostToolUse, and SessionEnd hooks, the auto-compact window, output styles, disabled hooks, auto-update, old installs, unignored working files). Use after install, when Synapse misbehaves, or before changing the user's Claude Code setup.
 allowed-tools: Bash(synapse doctor *), Bash(synapse where *)
 ---
 
@@ -46,6 +46,7 @@ each conflict into a finding and a recommendation the user decides on.
 | output-style | settings `outputStyle` | May contradict the emission contract |
 | hooks | `disableAllHooks`, managed `allowManagedHooksOnly` | None of Synapse's hooks load |
 | agent-models | `CLAUDE_CODE_SUBAGENT_MODEL` / `_FORCE` in the environment or any settings `env` | A forced sub-agent model silently overrides every role agent's model. It also reports `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` (nested agents off, so the reviewer and implementer cannot hand work to helpers; when sources set different numbers, one row lists each with its number) |
+| auto-update | `autoUpdate` for the `synapse` marketplace (settings `extraKnownMarketplaces`, then `known_marketplaces.json`), and the variables that turn updates off; silent for a local-directory or unregistered marketplace | Off is Claude Code's default (info): new versions do not install and there is no notice |
 | old-install | `kb/scripts`, `.claude-work/archive`, `.claude-work/kb` in the project and parents | A V1/v1.5 memory system running beside the plugin |
 | gitignore | the project's git repo | `.claude-work/` working files (`current/` and `efforts/`) would be committed |
 | efforts | the project's `.claude-work/efforts/` (and a long `current/PLAN.md` when there is none) | A folder with no readable `effort.json`, a stale `.closing` claim, a closed effort's folder left in place; info when `current/PLAN.md` is long enough to split |

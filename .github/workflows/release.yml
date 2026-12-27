@@ -1,0 +1,28 @@
+name: release
+
+# A pushed version tag publishes a GitHub release for people who watch the repo.
+# Claude Code reads only the version in plugin.json, not releases or tags.
+on:
+  push:
+    tags: ['synapse--v*']
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the CHANGELOG section as the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          title="$(python3 tools/release-notes.py --tag "$TAG" --title)"
+          python3 tools/release-notes.py --tag "$TAG" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
