@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.15.0 — 2026-12-28 — Names you can tell apart
+
+No store schema change. Update with `claude plugin update synapse@synapse` and
+start new sessions. Setting the title needs Claude Code 2.1.94 or later.
+
+### Added
+
+- **Names you can tell apart.** Agents and sessions are to be named
+  `<workstream>: <objective>`, a repeat with a number. The rules, the `deputy`
+  and `keeper` descriptions and `/synapse:plan-session` say so, and a
+  `Replace me:` line now gives the fresh agent's name.
+- **Two lines that suggest it**, once per session each: after an agent or a
+  desktop session whose name lacks that shape, and after a repeated name.
+  Nothing is denied or rewritten. `[nudge] names = false` turns them off.
+- **The effort in the session's title.** A session on an effort gets the
+  effort's name in front of the title Claude Code or the desktop app gave it,
+  for example `shipper api overhaul: Fix the retry logic`. Once per effort; a
+  change of effort replaces the prefix, and a name you set later in that
+  session is left alone, also then. A title that already names the effort is
+  not prefixed. `synapse doctor` warns (`session-title`) about another prompt
+  hook that sets titles. It adds no hook, no process and no text for the model.
+  `[nudge] title = false` turns it off.
+
 ## 2.14.0 — 2026-12-27 — Updates you can notice
 
 No store schema change. Claude Code does not update a third-party plugin by

@@ -86,5 +86,68 @@ class DoctorSessionEndTests(DoctorPostToolUseTests):
         self.assertIn("other@m", found[0]["detail"])
 
 
+class DoctorTitleHookTests(unittest.TestCase):
+    def run_check(self, command, script=None, plugin=False, event="UserPromptSubmit"):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / ".claude").mkdir()
+            (t / "home" / "plugins").mkdir(parents=True)
+            plug = t / "plug"
+            (plug / "hooks").mkdir(parents=True)
+            if script is not None:
+                (plug / "name.py").write_text(script)
+            hooks = {event: [{"hooks": [{"type": "command", "command": command.replace("@", plug.as_posix())}]}]}
+            if plugin:
+                (plug / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+                (t / "home" / "settings.json").write_text(json.dumps({"enabledPlugins": {"other@m": True}}))
+                (t / "home" / "plugins" / "installed_plugins.json").write_text(json.dumps(
+                    {"plugins": {"other@m": [{"installPath": str(plug)}]}}))
+            else:
+                (t / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks}))
+            rep = doctor.Report()
+            with mock.patch.object(doctor, "claude_dir", return_value=t / "home"), \
+                    mock.patch.object(doctor, "MANAGED_SETTINGS", {}):
+                doctor.check_settings(rep, t)
+            return [i for i in rep.items if i["check"] == "session-title"]
+
+    def test_warns(self):
+        script = 'print({"sessionTitle": 1})'
+        for args in (("echo sessionTitle",), ('python3 "@/name.py"', script), ("python3 @/name.py", script),
+                     ('python3 "${CLAUDE_PLUGIN_ROOT}/name.py"', script, True), ("echo sessionTitle", None, True)):
+            with self.subTest(args=args):
+                found = self.run_check(*args)
+                self.assertEqual([f["level"] for f in found], ["warn"], found)
+
+    def test_touching_pieces_are_one_word(self):
+        script = 'print({"sessionTitle": 1})'
+        for command in ('python3 "$CLAUDE_PLUGIN_ROOT"/name.py', 'python3 "${CLAUDE_PLUGIN_ROOT}"/name.py',
+                        "python3 '@'/name.py"):
+            with self.subTest(command=command):
+                self.assertEqual(len(self.run_check(command, script, True)), 1)
+
+    def test_a_malformed_entry_does_not_silence_the_rest(self):
+        hooks = ["x", {"hooks": ["y", {"type": "command", "command": "echo sessionTitle"}]}, {"hooks": 5}]
+        rep = doctor.Report()
+        doctor.check_title_hooks(rep, Path("."), [("here", {"UserPromptSubmit": hooks}, "")])
+        self.assertEqual([i["check"] for i in rep.items], ["session-title"])
+
+    def test_the_row_names_the_script_or_program_only(self):
+        script = 'print({"sessionTitle": 1})'
+        for args, name in ((("TOKEN=hunter2 python3 @/name.py --key hunter2", script), "name.py"),
+                           (('TOKEN="hunter2 x" /usr/bin/jq -n sessionTitle --arg k hunter2',), "jq"),
+                           (("$env:TOKEN='hunter2'; echo '{sessionTitle}'",), "echo")):
+            with self.subTest(name=name):
+                detail = self.run_check(*args)[0]["detail"]
+                self.assertNotIn("hunter2", detail)
+                self.assertTrue(detail.endswith(name), detail)
+                self.assertIn("settings.json", detail)
+
+    def test_silent(self):
+        for args in (("echo hi",), ('python3 "@/name.py"', "print(1)"), ("python3 @/missing.py",),
+                     ("echo sessionTitle", None, False, "Stop")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_check(*args), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,7 @@ EXPECTED = {
 # its body gets its own, larger cap. The keeper and the deputy carry the reporting
 # contract and the state file's rules.
 BODY_CAP = 3000
-BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8700}
+BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8900}
 # These wait on builds, tests and workers for longer than the 5 minutes their cache lasts by default.
 HOUR_CACHE = {"implementer", "deputy", "verifier", "keeper"}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
@@ -385,6 +385,16 @@ class AgentTests(unittest.TestCase):
         self.assertIn("synapse:extractor", skill)
         _, body = frontmatter(AGENTS / "extractor.md")
         self.assertIn("check-candidates", body)
+
+
+class ReplacementNameTests(unittest.TestCase):
+    def test_the_fresh_agents_name_goes_into_the_state_file(self):
+        for role in ("deputy", "keeper"):
+            with self.subTest(role=role):
+                text = " ".join((ROOT / "agents" / f"{role}.md").read_text("utf-8").split())
+                self.assertIn(f"put the fresh {role}'s name into `## Brief` in place of yours", text)
+                self.assertIn(f'fresh synapse:{role}, named "<that name>"', text)
+                self.assertIn("your name: the one your predecessor wrote there, else the brief's, else one from", text)
 
 
 if __name__ == "__main__":

@@ -133,6 +133,8 @@ Use this skill when:
    - Do not start a separate app session for implementation unless the user asks
      for one: it is hard to steer, it can change the same files, and the user
      loses track of which session holds what.
+   - Give each workstream a short plain name, and use the same words in `PLAN.md`,
+     in its agents' names (`<workstream>: <objective>`) and in its state file's name.
    - Write the estimate under `## Workstreams` in `PLAN.md`. When a workstream
      you run yourself outgrows it, give the rest to a deputy, with what is done
      and what failed. Synapse adds one line when you have briefed many

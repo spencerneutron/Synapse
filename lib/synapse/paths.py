@@ -74,6 +74,8 @@ vault = "Synapse"                         # the Obsidian vault's name (obsidian 
 # deputy_after_fable = 5   # implementer briefs a Fable session makes before that line; 0 = never
 # deputy_after_opus = 10   # the same for an Opus session, and for the line below Opus; 0 = never
 # deputy_min_context = 100000  # tokens of context the session needs before the line; 0 = any
+# names = true         # after an agent or session is started, once per session each: a line when its name is not `<workstream>: <objective>`, and one when a name repeats; false turns both off
+# title = true         # a session on an effort gets the effort's name in front of its title, once per effort; false turns it off
 
 [gate]
 # enabled = true       # PreToolUse: deny the next hands-on call once at [nudge] calls, 2x and 4x, above min_context
@@ -195,6 +197,8 @@ def settings(cwd: Path | None = None) -> dict:
                                 "a whole number, 0 or more"),
         "nudge_digest": value("nudge", "digest", True, lambda v: True, "true or false"),
         "nudge_deputy": value("nudge", "deputy", True, lambda v: True, "true or false"),
+        "nudge_names": value("nudge", "names", True, lambda v: True, "true or false"),
+        "nudge_title": value("nudge", "title", True, lambda v: True, "true or false"),
         "nudge_deputy_after_fable": value("nudge", "deputy_after_fable", 5,
                                           lambda v: isinstance(v, int) and v >= 0, "a whole number, 0 or more"),
         "nudge_deputy_after_opus": value("nudge", "deputy_after_opus", 10,

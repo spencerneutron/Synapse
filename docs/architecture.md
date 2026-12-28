@@ -95,7 +95,7 @@ it harvests finished agents' results from disk before anything is relaunched.
 | Hooks | `synapse archive --auto --hook` (SessionEnd) | Failsafe for a session that ends without `/synapse:end-session`: copies the session's planning folder (`.claude-work/current/` or its effort's folder) into the store as it stands at exit, `/clear` and a `/resume` switch: no model call, about 60 ms inside Claude Code's shared 1.5 s SessionEnd budget; skips when nothing changed; `[extract] on_exit = true` then starts a detached headless extraction (off by default). A session on an effort taken from another checkout then syncs it back, within a time limit of its own; an unfinished sync is named at the next session start |
 | Hooks | `synapse recall-hint` (UserPromptSubmit), `synapse pending --hook` and `synapse shared hook` (SessionStart) | Automatic recall hints, the extraction reminder, the count of notes automatic extraction wrote (`synapse extract review`), and the team sync (started in the background); all fail silently |
 | Hooks | `synapse compact-guide --hook` (PreCompact) | Tells the compaction summary what to keep and drop; defers to the user's `/compact` text; never blocks; fails silently |
-| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced; once per session, after many implementer briefs of the main session, one line suggesting a `synapse:deputy`, or below Opus a switch to Opus (see [When to use one](#when-to-use-a-deputy)); after a `SendMessage` to an agent that waits for its own workers, one line saying so ([Waiting](#the-deputy)). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
+| Hooks | `synapse nudge --hook` (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart) | Dispatch reminder after consecutive hands-on calls (below `[gate] min_context`; above it the PreToolUse gate denies instead); context-size nudge at 60% and 90% of the window (`[nudge] context_window`, else Claude Code's auto-compact point when its settings set a window (the window, capped at the model's, less a 33k buffer; `autocompact.py`), else the model-name rule: 300000 for 1M-window models (Fable, Opus 4.7 and later, any 5-series model), 150000 for older ones, lowered by the smallest auto-compaction `preTokens` seen in the session, kept in `context-<sid>.json`)), read from the transcript's tail; on a person's prompt, a one-line digest and, when the cache expired on a large context, the resume-time line; on a prompt that is only a machine's hand-in (`prompts.py`), neither, and the count stays; resume pointer after `compact` or `clear`; inside `synapse:reviewer`, at 2x and 4x `[nudge] calls` shell calls in a row, one line naming scout and verifier (silent once the helper cap is spent); inside `synapse:keeper` and `synapse:deputy`, at `[agents] keeper_context` or `deputy_context` tokens of that agent's own context and at each further quarter of it (5,000 tokens at least), one line asking it to write its state file and be replaced; once per session, after many implementer briefs of the main session, one line suggesting a `synapse:deputy`, or below Opus a switch to Opus (see [When to use one](#when-to-use-a-deputy)); after a `SendMessage` to an agent that waits for its own workers, one line saying so ([Waiting](#the-deputy)); after the main session starts an agent, or a session in the desktop app, the lines on [names](#names-of-agents-and-sessions); on a person's prompt in a session on an effort, once, [its name in the session's title](#the-effort-in-a-sessions-title). One process, no new matcher in 2.6.0; never blocks; no Ollama or DB; silent on any error |
 | CLI | `bin/synapse` → `lib/synapse/` | On the Bash PATH from any folder: `where`, `setup` (incl. `--autocompact`), `doctor`, `archive` (incl. `--auto --hook`), `recall`, `recall-check`, `recall-hint`, `pending`, `facts`, `compact-guide`, `nudge`, `gate`, `checkpoint`, `extract` (incl. `upgrade`, `supersede`, `check-candidates`, `review`), `vault`, `share` (`scrub`, `lint`, `add`), `shared` (`init`, `join`, `sync`, `status`, `retract`, `push`), `backfill`, `migrate`; `lib/py.sh` finds Python 3.11+ |
 | Resolver | `lib/synapse/paths.py` | The only code that decides locations: home, store, project, archive, DB, vault, the efforts folder and each session's effort binding |
 | Efforts | `lib/synapse/effort.py`, `effort_migrate.py` | `synapse effort`: one folder per effort under `.claude-work/efforts/<slug>/` with a CLI-written `effort.json` (status); a per-session binding file in `state/` so the hooks and `synapse archive` and `checkpoint` use the session's effort; `migrate` splits a large `current/PLAN.md`. The SessionStart nudge prints the index of open efforts, derived from the `effort.json` files |
@@ -115,6 +115,43 @@ DB, and vault together, so splitting a project splits all three. Teams
 list, or every store by default.
 
 ---
+
+### Names of agents and sessions
+
+Each agent and session a lead starts is named `<workstream>: <objective>`, each part one to
+about four plain words: the same words for one workstream in agent descriptions, session
+titles, state file names and folders, no letter or number labels, and a number for a run
+that is repeated or replaced (`tool-load (2): deny rules`). `core.md`, the `deputy` and
+`keeper` bodies and step 7 of `/synapse:plan-session` say so. It is suggested, never
+enforced: `nudge.py` adds at most one line per call, once per session each, when a name
+lacks the shape (a colon and a space, or a full-width colon, and before it a word of three
+letters, of two without a digit, or a CJK character) and
+when an earlier call had the same name. It reads `description` of `Agent` and `Task` and
+`title` of the desktop app's `start_session`, only in the main session, after a successful
+call, and not for a session that is only offered or proposed. `[nudge] names = false`
+turns both lines off.
+
+### The effort in a session's title
+
+A session on an effort gets the effort's name in front of the title that Claude Code or the
+desktop app gave it: effort `shipper-api-overhaul`, title "Fix the retry logic" becomes
+"shipper api overhaul: Fix the retry logic". The name is the slug with spaces, cut at a word
+to 24 characters. The desktop app passes the title in the hook input. The command line passes
+only a name someone set, so for a generated one the hook takes the last `ai-title` line from
+the tail of the transcript. `nudge.py` returns it as `sessionTitle` from the `UserPromptSubmit` hook,
+on a person's prompt only, with no text for the model (Claude Code 2.1.94 or later).
+
+It happens once per effort. The session's binding file then holds `titled`, so later prompts
+read nothing more for it. Within the same session, a name you or the app set later is left
+alone, when the session takes up the same effort again and when it changes effort:
+`context-<sid>.title` in `state/` remembers the name the title carries for the effort, and a
+title that no longer starts with it was renamed. A fork or `/clear` starts a new session,
+which knows nothing of that. A change of effort otherwise replaces that name. A title that
+already names the effort (`tool-load: deny rules` on `tool-load`, or the effort's name alone)
+is not prefixed. In a new session, another effort's name in front is replaced only when it is
+written exactly as Synapse writes it. A session with no title yet waits for one, for three
+prompts per effort at most (`claude -p` never has one). The marker is kept for 90 idle days,
+the session's other files for 7. `[nudge] title = false` turns it off.
 
 ## Efforts across checkouts
 
