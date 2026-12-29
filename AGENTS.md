@@ -22,7 +22,8 @@ Synapse gives every session are in `instructions/`, not here.
 
 - **Instructions:** after editing `instructions/*.md`, run
   `python3 tools/build_context.py`. Each file must stay under 10,000
-  characters (Claude Code's SessionStart cap); keep `core.md` under 9,500.
+  characters (Claude Code's SessionStart cap; `build_context.py` fails over
+  it); keep `core.md` at 9,500 or less (`tools/check-lengths.py` only warns).
 - **Locations:** only `lib/synapse/paths.py` decides where data lives. Store
   paths in the DB stay relative (`archive/<project>/…`, `vault/<Folder>/…`).
   One mirror exists: `lib/py.sh` runs before any Python, so it finds the
@@ -38,7 +39,8 @@ Synapse gives every session are in `instructions/`, not here.
   Agent tool, and Claude Code allows three layers below the main session, so
   only the deputy may have helpers that have helpers; `gate.py`'s `HELPERS`
   table is the single list of who may dispatch whom, and a new pair needs a row
-  there, the role body, `core.md`, and `tests/test_agents.py`.
+  there, the role body, `core.md`, and `tests/test_agents.py`. The body length
+  limits are in `tools/check-lengths.py`; they only warn.
 - **Long-lived roles** (`docs/architecture.md`, "Long-lived roles"): the body
   carries the reporting contract word for word, a state file and the
   `Replace me:` line. The context cap is a row in `nudge.py`'s `CAPS` and an
@@ -80,6 +82,10 @@ python3 -m unittest discover -s tests
 
 ```bash
 python3 tools/build_context.py --check
+```
+
+```bash
+python3 tools/check-lengths.py
 ```
 
 ```bash

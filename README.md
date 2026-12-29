@@ -134,7 +134,7 @@ Every push and pull request runs the same checks a maintainer runs locally, on t
 | Area | What runs | Where | Status |
 |------|-----------|-------|--------|
 | Tests | `python3 -m unittest discover -s tests` and the instruction-size check `python3 tools/build_context.py --check` | Ubuntu, macOS and Windows, each on Python 3.11 and 3.13 | [![tests](https://img.shields.io/github/check-runs/spencerneutron/Synapse/main?nameFilter=tests&label=tests&style=flat-square)](https://github.com/spencerneutron/Synapse/actions/workflows/ci.yml) |
-| Hygiene | No personal paths or usernames outside `examples/` and `tests/`; no file names Windows cannot check out | Ubuntu | [![hygiene](https://img.shields.io/github/check-runs/spencerneutron/Synapse/main?nameFilter=hygiene&label=hygiene&style=flat-square)](https://github.com/spencerneutron/Synapse/actions/workflows/ci.yml) |
+| Hygiene | No personal paths or usernames outside `examples/` and `tests/`; no file names Windows cannot check out; a warning, never a failure, for a role body or instructions file over our own length limit (`tools/check-lengths.py`) | Ubuntu | [![hygiene](https://img.shields.io/github/check-runs/spencerneutron/Synapse/main?nameFilter=hygiene&label=hygiene&style=flat-square)](https://github.com/spencerneutron/Synapse/actions/workflows/ci.yml) |
 | Plugin manifest | `tools/validate-plugin.sh`: `claude plugin validate . --strict` with the released Claude Code CLI, one known `bin/` warning allowed | Ubuntu, Node 22 | [![manifest](https://img.shields.io/github/check-runs/spencerneutron/Synapse/main?nameFilter=validate&label=manifest&style=flat-square)](https://github.com/spencerneutron/Synapse/actions/workflows/ci.yml) |
 
 The local equivalents are listed in [AGENTS.md](AGENTS.md) under "Test".

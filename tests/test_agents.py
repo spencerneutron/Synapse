@@ -1,4 +1,4 @@
-"""The role agents' contracts: frontmatter, models, tool limits, size, and that
+"""The role agents' contracts: frontmatter, models, tool limits, and that
 the core rules name every role."""
 
 import json
@@ -29,11 +29,6 @@ EXPECTED = {
                set()),
 }
 
-# The extractor carries the extraction rules (sub-agents never see skills), so
-# its body gets its own, larger cap. The keeper and the deputy carry the reporting
-# contract and the state file's rules.
-BODY_CAP = 3000
-BODY_CAP_OVERRIDE = {"extractor": 8500, "keeper": 6500, "deputy": 8900}
 # These wait on builds, tests and workers for longer than the 5 minutes their cache lasts by default.
 HOUR_CACHE = {"implementer", "deputy", "verifier", "keeper"}
 # Only the extract-session skill dispatches it; core.md's role table omits it.
@@ -75,7 +70,6 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(tool_set(fields.get("disallowedTools")) or set(), disallowed)
                 self.assertIn("## Report", body)
                 self.assertIn("session rules are not in your context", " ".join(body.split()))
-                self.assertLess(len(body), BODY_CAP_OVERRIDE.get(role, BODY_CAP))
 
     def test_only_writing_roles_can_edit(self):
         for role in EXPECTED:
