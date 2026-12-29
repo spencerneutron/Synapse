@@ -659,7 +659,7 @@ class NudgeTests(unittest.TestCase):
     def test_hooks_json_registers_post_tool_events(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
         # only a delivered SendMessage can draw the blocked-recipient line
-        for event, matcher in (("PostToolUse", MATCHER + "|SendMessage"), ("PostToolUseFailure", MATCHER)):
+        for event, matcher in (("PostToolUse", MATCHER + "|SendMessage|mcp__ccd_session__start_session"), ("PostToolUseFailure", MATCHER)):
             with self.subTest(event=event):
                 self.assertEqual(len(hooks[event]), 1)
                 self.assertEqual(hooks[event][0]["matcher"], matcher)

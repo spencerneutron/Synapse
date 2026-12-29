@@ -16,6 +16,7 @@ Claude Code auto-updates the synapse marketplace. It changes nothing except the 
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -510,6 +511,63 @@ SESSIONEND_FIX = ("all SessionEnd hooks share a 1.5 s budget, and Synapse's arch
                   "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS environment variable (milliseconds)")
 
 
+TITLE_FIX = ("Synapse sets the title once per effort, the effort's name in front; two hooks that set it override "
+             "each other. Set [nudge] title = false, or drop that part of the other hook")
+# A shell word: quoted and bare pieces that touch are one ("$DIR"/x.py).
+_HOOK_WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"';|&<>()]+)+""")
+_QUOTED = re.compile(r""""([^"]*)"|'([^']*)'""")
+
+
+def _title_setter(hook: dict, variables: dict, project_dir: Path) -> str:
+    """The script or program of a command hook that sets session titles (it, or a readable script
+    file it names, mentions sessionTitle), else "". Never the command: it may hold a token."""
+    args = hook.get("args") if isinstance(hook.get("args"), list) else []
+    text = " ".join(x for x in (hook.get("command"), *args) if isinstance(x, str))
+    inline = "sessionTitle" in text
+    for name, value in variables.items():
+        text = text.replace("${" + name + "}", value).replace("$" + name, value)
+    words = [_QUOTED.sub(lambda m: m[1] or m[2] or "", w) for w in _HOOK_WORD.findall(text)]
+    if not inline:
+        for word in words:
+            try:
+                f = project_dir / Path(word).expanduser()
+                if f.is_file() and f.stat().st_size < 1_000_000 and b"sessionTitle" in f.read_bytes():
+                    return tilde(f)
+            except (OSError, ValueError, RuntimeError):
+                continue
+        return ""
+    program = next((w for w in words if "=" not in w), "")   # TOKEN=x, $env:TOKEN='x'
+    return Path(program).name or "a command"
+
+
+def check_title_hooks(rep: Report, project_dir: Path, sources: list) -> None:
+    """`sources` is (where, hooks table, plugin root or "")."""
+    for where, hooks, root in sources:
+        variables = {"CLAUDE_PROJECT_DIR": str(project_dir), "HOME": str(Path.home())}
+        if root:
+            variables["CLAUDE_PLUGIN_ROOT"] = root
+        groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+        for group in groups if isinstance(groups, list) else []:
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            for h in entries if isinstance(entries, list) else []:
+                name = _title_setter(h, variables, project_dir) if isinstance(h, dict) else ""
+                if name:
+                    rep.add("warn", "session-title", f"{where} runs a UserPromptSubmit hook that sets the "
+                            f"session title: {name}", TITLE_FIX)
+
+
+def plugin_hook_sources(settings: dict) -> list:
+    """(where, hooks table, root) of the other enabled plugins."""
+    installed = read_json(claude_dir() / "plugins" / "installed_plugins.json", Report())
+    found = []
+    for pid in plugin_stop_hooks(settings, "UserPromptSubmit"):
+        for inst in installed.get("plugins", {}).get(pid, []):
+            root = inst.get("installPath", "")
+            found.append((f"plugin {pid}", read_json(Path(root) / "hooks" / "hooks.json", Report()).get("hooks", {}),
+                          root))
+    return found
+
+
 def check_settings(rep: Report, project_dir: Path) -> None:
     layers = [claude_dir() / "settings.json",
               project_dir / ".claude" / "settings.json",
@@ -556,6 +614,7 @@ def check_settings(rep: Report, project_dir: Path) -> None:
             for h in group.get("hooks", []):
                 rep.add("info", "sessionend-hooks", f"{tilde(path)} runs a SessionEnd hook: {h.get('command', h)}",
                         SESSIONEND_FIX)
+        check_title_hooks(rep, project_dir, [(tilde(path), s.get("hooks", {}), "")])
         if s.get("outputStyle"):
             rep.add("info", "output-style", f"{tilde(path)} sets outputStyle {s['outputStyle']!r}",
                     "make sure it does not contradict /synapse:emission-contract")
@@ -567,6 +626,7 @@ def check_settings(rep: Report, project_dir: Path) -> None:
             rep.add("error", "hooks", "managed settings allow only managed hooks; Synapse's hooks never run",
                     "ask your administrator")
         if path == layers[0]:
+            check_title_hooks(rep, project_dir, plugin_hook_sources(s))
             for pid in plugin_stop_hooks(s):
                 rep.add("warn", "stop-hooks", f"plugin {pid} also has a Stop hook",
                         "check it does not also ask for rewrites")

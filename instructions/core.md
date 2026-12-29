@@ -115,17 +115,18 @@ Prefer Synapse's role agents, which carry their rules:
 - Of the roles, only the deputy (all but keeper), reviewer (scout, verifier)
   and implementer (scout) dispatch others; a hook denies the rest. Do not
   pre-run a reviewer's sweeps for it.
-- Brief every agent: goal, files, what done looks like, what is ruled out. Give
-  a `general-purpose` agent the rules it needs too: smallest change, run path,
-  expected outcome, failure signal; and a long-lived agent the reporting
+- Brief every agent: goal, files, done condition, what is ruled out. Name
+  agents and sessions `<workstream>: <objective>`, a repeat with a number. A
+  `general-purpose` agent also needs: smallest change, run path,
+  expected outcome, failure signal; a long-lived agent the reporting
   contract in `synapse:emission-contract`, word for word.
-- Role agents have no browser or MCP tools. Run the checks that need them, and
-  any a report lists as Unverified, here or in a `general-purpose` agent.
+- Role agents have no browser or MCP tools: run such checks, and any a report
+  lists as Unverified, here or in a `general-purpose` agent.
 - Never let two writers touch the same files; pass `isolation: "worktree"`
   when edits could overlap.
-- Treat every result as a claim; verify it before reporting it done:
-  run its validation command once; read the diff only when the report and
-  the run disagree. Record what each wave returned in `EXECUTION.md`.
+- Treat every result as a claim: before reporting it done, run its validation
+  command once; read the diff only when report and run disagree. Record each
+  wave's results in `EXECUTION.md`.
 - Reporting to another session: until you finish, only a milestone, deliverable,
   blocker or requested answer, in five lines or fewer,
   600 characters in all, paths over pasted content.

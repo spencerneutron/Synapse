@@ -1,5 +1,5 @@
 """
-nudge.py — hook-time reminders for the main session (1-6, 9, 10), the reviewer's helper line (7) and a
+nudge.py — hook-time reminders for the main session (1-6, 9-12), the reviewer's helper line (7) and a
 long-lived role's context cap (8), in one process.
 
   synapse nudge --hook   # PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart
@@ -21,7 +21,7 @@ long-lived role's context cap (8), in one process.
    call instead and this line is not printed.
 2. Context nudge. After each matched tool call (Bash, PowerShell, Edit, Write,
    MultiEdit, NotebookEdit, Agent, Task; Read, Grep and MCP calls do not run
-   the hook) it reads the transcript tail and, at 60%
+   the hook, except for the one in 11) it reads the transcript tail and, at 60%
    and 90% of the window (from [nudge] context_window; unset: Claude Code's
    auto-compact point when its settings set a window, else 300000 for 1M-window
    models and 150000 for older ones, by model name, lowered by the smallest
@@ -91,6 +91,29 @@ long-lived role's context cap (8), in one process.
    name that is no agent id and a missing file get nothing. In the terminal such calls return at
    once by default, with a result, so there is no line. A SendMessage is neither a hands-on call
    nor a dispatch and draws no other line in the main session.
+11. Names. After the main session's Agent or Task call (its description) or the desktop app's
+   start_session (its title), two lines suggest a name the user can tell apart,
+   `<workstream>: <objective>`; each comes once per session, one per call at most. The first:
+   the name lacks that shape (loosely: a colon and a space, or a full-width colon, text on both
+   sides, and before it a word of three letters, of two without a digit, or a CJK character). The second: an earlier call of this session had the same name, ignoring
+   case and spacing. Only a successful start counts; a session that is only offered or proposed does
+   not. Names are kept as hashes in context-<sid>.named-*, NAMES_KEPT at most. [nudge] names = false
+   turns both off. Nothing is denied or rewritten. start_session is neither a hands-on call nor a
+   dispatch.
+12. Effort in the title. On a person's prompt in a session on an open effort, the effort's name goes
+   in front of the session's title (hookSpecificOutput.sessionTitle): `shipper api overhaul: Fix
+   the retry logic`, the name cut at a word to TITLE_WIDTH characters. The title is the hook
+   input's session_title. The command line passes that only for a name someone set, so without it
+   the last ai-title line in the tail of the transcript is taken. Once per binding: the binding
+   file then holds `titled`, and nothing else is read for it again. context-<sid>.title remembers
+   the effort and the name the title carries for it, and is kept TITLE_STALE_S, longer than the
+   session's other files. A change of effort replaces that name; within the same session, a title
+   that no longer starts with it was renamed by the user or the app and is left alone, as is one
+   taken up again for the same effort. A fork or /clear starts a new session. A title that
+   already names the effort (before its `: `, or as a whole) is not prefixed. With no memory of
+   the session, only another effort's name exactly as written here is replaced. With no title yet
+   it waits, TITLE_TRIES prompts per effort at most. [nudge] title = false turns it off. No text
+   for the model.
 
 Stdlib only: no Ollama, no database, no venv. It must never block: it always
 exits 0, never prints a decision, and on any error prints nothing.
@@ -102,13 +125,16 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 HANDS_ON = {"Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit"}
 DISPATCH = {"Agent", "Task"}
+START_SESSION = "mcp__ccd_session__start_session"
 STALE_S = 24 * 3600
 BINDING_STALE_S = 7 * 24 * 3600
 CONTEXT_STALE_S = 7 * 24 * 3600  # the state file is only written on a change
+TITLE_STALE_S = 90 * 24 * 3600   # the title marker: without it a resumed session is prefixed again
 SHELLS = {"Bash", "PowerShell"}
 DIGEST = ("Synapse: a step over about five tool calls or three files is a brief for a role, "
           "not work for this session. The Stop hook checks your final message.")
@@ -501,10 +527,14 @@ def prune(paths, sid: str) -> None:
             pass
     sessions.pop(paths.context_state(sid).stem, None)
     for files in sessions.values():
-        if now - max(t for t, _ in files) > CONTEXT_STALE_S:
-            for _, f in files:
+        last = max(t for t, _ in files)
+        if now - last > CONTEXT_STALE_S:
+            for t, f in files:
                 try:
-                    f.unlink()
+                    if f.suffix != ".title" or now - last > TITLE_STALE_S:
+                        f.unlink()
+                    elif t != last:
+                        os.utime(f, (last, last))   # its idle time is the session's, not its last write
                 except OSError:
                     pass
 
@@ -792,6 +822,60 @@ def dispatch_line(paths, sid: str, data: dict) -> str:
     return ""
 
 
+NAME_LINE = ("Synapse: name agents and sessions `<workstream>: <objective>` in plain words (agents in `description`, "
+             "sessions in `title`). Nothing to redo.")
+REPEAT_LINE = ("Synapse: an earlier agent or session here has the same name. Number a repeat, for example "
+               "`tool-load (2): deny rules`.")
+NAMES_KEPT = 200   # per session; past it a new name is not remembered
+
+
+_CJK = ("CJK ", "HIRAGANA ", "KATAKANA ", "HANGUL ")
+
+
+def well_named(name: str) -> bool:
+    """`<workstream>: <objective>`, judged loosely; letters of any language count."""
+    parts = re.split(": |\uff1a ?", " ".join(unicodedata.normalize("NFC", name).split()), maxsplit=1)
+    if len(parts) < 2 or not parts[1]:
+        return False
+    for word in parts[0].split():
+        letters = sum(unicodedata.category(c)[0] in "LM" for c in word)
+        if letters >= 3 or letters == 2 and not any(c.isdigit() for c in word) \
+                or any(unicodedata.category(c) == "Lo" and unicodedata.name(c, "").startswith(_CJK) for c in word):
+            return True
+    return False
+
+
+def name_line(paths, sid: str, data: dict) -> str:
+    """After a successful start of an agent or a session by the main session (see 11)."""
+    try:
+        tool, ti = data.get("tool_name"), data.get("tool_input")
+        if data.get("hook_event_name") != "PostToolUse" or not isinstance(ti, dict):
+            return ""
+        if tool in DISPATCH:
+            name = ti.get("description")
+        elif tool == START_SESSION and ti.get("initiation") in (None, "user_asked"):   # else only proposed
+            name = ti.get("title")
+        else:
+            return ""
+        if not isinstance(name, str) or not name.strip() or not paths.settings()["nudge_names"]:
+            return ""
+        import gate
+        key = "".join(unicodedata.normalize("NFC", name).split()).casefold()
+        kept = gate._marker(paths, sid, "named-" + hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:16])
+        repeat = kept.exists()
+        if not repeat:
+            stem = paths.context_state(sid).stem
+            if sum(1 for _ in kept.parent.glob(f"{stem}.named-*")) < NAMES_KEPT:
+                repeat = not gate._claim(kept)   # parallel hooks: the second of two sees the first
+        if not well_named(name) and gate._claim(gate._marker(paths, sid, "name-hint")):
+            return NAME_LINE
+        if repeat and gate._claim(gate._marker(paths, sid, "repeat-hint")):
+            return REPEAT_LINE
+    except BaseException:   # settings() exits on a bad config
+        pass
+    return ""
+
+
 def digest_line(paths) -> str:
     try:
         return DIGEST if paths.settings()["nudge_digest"] else ""
@@ -828,15 +912,154 @@ def effort_start(paths, sid: str, data: dict) -> str:
         return ""
 
 
-def stale_line(paths, sid: str, data: dict) -> str:
+def stale_line(paths, sid: str, data: dict, seen: dict | None = None) -> str:
     try:
         if not paths.effort_state(sid).exists():
             return ""
         import effort
         effort.touch(sid)
         cwd = data.get("cwd")
-        return effort.stale_notice(sid, cwd) if isinstance(cwd, str) and cwd else ""
+        return effort.stale_notice(sid, cwd, seen) if isinstance(cwd, str) and cwd else ""
     except Exception:
+        return ""
+
+
+TITLE_WIDTH = 24   # of the effort's name in a title
+TITLE_TRIES = 3   # prompts without a title before it is given up
+
+
+def title_prefix(slug: str) -> str:
+    words = slug.replace("-", " ").split()
+    name = words[0][:TITLE_WIDTH]
+    for word in words[1:]:
+        if len(name) + 1 + len(word) > TITLE_WIDTH:
+            break
+        name += " " + word
+    return name + ": "
+
+
+def _words(name: str) -> str:
+    """A name as it is compared: case, hyphens, spacing and a trailing (n) do not count."""
+    return re.sub(r" ?\(\d+\)$", "", " ".join(name.replace("-", " ").casefold().split()))
+
+
+def _names(title: str, slugs, whole: bool = False) -> bool:
+    """True when the text before the title's first `: ` (`whole`: all of a title without one) is
+    the name of one of these efforts."""
+    head, sep, _ = title.partition(": ")
+    return bool(sep or whole) and _words(head) in {_words(x) for s in slugs for x in (s, title_prefix(s)[:-2])}
+
+
+def transcript_title(path) -> str:
+    """The newest generated name in the transcript's tail, or "": the command line passes
+    session_title only for a name someone set. The reader stops at its TAIL_CAP."""
+    if not isinstance(path, str):
+        return ""
+    import continuation
+    try:
+        for line in continuation._tail_lines(path):
+            if b'"ai-title"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue   # being written
+            if isinstance(e, dict) and e.get("type") == "ai-title":
+                name = e["aiTitle"] if isinstance(e.get("aiTitle"), str) else ""
+                return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", name).split())[:200]
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _effort_names(paths, root) -> set:
+    """Every effort of this root, by folder name alone. A closed one's folder is an archive id:
+    its date, -v<n> and a repeat's -<n> are taken off."""
+    found = set()
+    for folder, closed in ((paths.efforts_dir(root), False), (paths.closed_dir(root), True)):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if closed:
+                name = re.sub(r"^\d{4}-\d\d-\d\d(-\d{4})?-|-v\d+$", "", name)
+                found.add(re.sub(r"-\d+$", "", name))
+            found.add(name)
+    return {n for n in found if paths.valid_slug(n)}
+
+
+def new_title(paths, root, slug: str, title: str, mark: dict) -> str:
+    """The title for this effort, or "" to leave it as it is; `mark` is brought up to date. Its
+    `prefix` is the name the title carries: `<name>: ` in front, or the whole title."""
+    old = mark.get("prefix")
+    old = old if isinstance(old, str) else ""
+    mark["slug"] = slug
+    front = old.endswith(": ")
+    if old and not (title.startswith(old) if front else title == old):
+        return ""   # renamed by the user or the app: left alone from here on
+    rest = title[len(old):] if front else title
+    if not old and not _names(rest, [slug]):   # no mark (a fork, /clear): another effort's name,
+        for prefix in map(title_prefix, _effort_names(paths, root) if ": " in rest else ()):
+            if rest.startswith(prefix):        # exactly as written here, makes way
+                rest = rest[len(prefix):]
+                break
+    if _names(rest, [slug], whole=True):
+        head, sep, _ = rest.partition(": ")
+        mark["prefix"], new = head + sep, rest
+    else:
+        mark["prefix"] = title_prefix(slug)
+        new = mark["prefix"] + rest
+    return "" if new == title else new
+
+
+def effort_title(paths, sid: str, data: dict, state: dict) -> str:
+    """The session's new title, or "" (see 12). `state` is the binding stale_line read."""
+    try:
+        slug = state.get("slug")
+        if not slug or state.get("titled") == slug:   # done: read nothing more
+            return ""
+        if not paths.settings()["nudge_title"]:
+            return ""
+        root = paths.work_root(Path(data["cwd"]))
+        if not root or paths.bound_effort(root, sid) != slug:
+            return ""
+        import effort
+        import gate
+        marker = gate._marker(paths, sid, "title")
+        try:
+            mark = json.loads(marker.read_text("utf-8"))
+        except FileNotFoundError:
+            mark = {}
+        if not isinstance(mark, dict):
+            return ""
+        before, new, done = dict(mark), "", True
+        tries = mark.pop("tries", None)
+        counted = mark.pop("tries_for", None)
+        title = data.get("session_title")
+        if not isinstance(title, str) or not title.strip():
+            title = transcript_title(data.get("transcript_path"))
+        if not title.strip():
+            tries = tries + 1 if counted == slug and isinstance(tries, int) else 1
+            done = tries >= TITLE_TRIES
+            if not done:
+                mark.update(tries=tries, tries_for=slug)
+        elif mark.get("slug") != slug:   # else done for this effort before
+            new = new_title(paths, root, slug, title, mark)
+        # the marks first: a title that is not marked would be prefixed again
+        if done or mark != before:   # done: rewritten unchanged too, so that prune sees it used
+            effort._write_text(marker, json.dumps(mark))
+        if done:
+            try:
+                f = paths.effort_state(sid)
+                # A resume between this compare and the write is lost: accepted, closing it would cost
+                # every prompt a read.
+                if effort._json(f) == state:
+                    effort._write_text(f, json.dumps({**state, "titled": slug}))
+            except OSError:
+                pass   # the marker is written: the title stands, and the next prompt only marks
+        return new
+    except BaseException:   # settings() exits on a bad config
         return ""
 
 
@@ -854,11 +1077,14 @@ def bind_from_edit(paths, data: dict) -> None:
         pass
 
 
-def emit(event: str, *lines: str) -> str:
+def emit(event: str, *lines: str, title: str = "") -> str:
+    out = {}
     text = "\n".join(x for x in lines if x)
-    if not text:
-        return ""
-    return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})
+    if text:
+        out["additionalContext"] = text
+    if title:
+        out["sessionTitle"] = title
+    return json.dumps({"hookSpecificOutput": {"hookEventName": event, **out}}) if out else ""
 
 
 def handle(data: dict) -> str:
@@ -892,7 +1118,7 @@ def handle(data: dict) -> str:
             third = deputy_line(paths, sid, data)
         except Exception:
             third = ""
-        return emit(event, first, second, third)
+        return emit(event, first, second, third, name_line(paths, sid, data))
     elif event == "UserPromptSubmit":
         import prompts
         checkpoint_moot(paths, sid)
@@ -902,7 +1128,9 @@ def handle(data: dict) -> str:
         idle = continuation.resume_time_line(paths, data, sid)
         if idle:
             checkpoint_asked(paths, sid)
-        return emit(event, digest_line(paths), idle, stale_line(paths, sid, data))
+        bound = {}
+        stale = stale_line(paths, sid, data, bound)
+        return emit(event, digest_line(paths), idle, stale, title=effort_title(paths, sid, data, bound))
     elif event == "SessionStart":
         prune(paths, sid)
         checkpoint_moot(paths, sid)

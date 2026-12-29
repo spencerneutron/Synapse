@@ -487,14 +487,17 @@ def hook_bind(data) -> None:
         pass
 
 
-def stale_notice(session_id, cwd) -> str:
+def stale_notice(session_id, cwd, seen: dict | None = None) -> str:
     """A line for a session whose bound effort was closed (by it or another session); drops the
-    binding. An effort.json that cannot be read leaves the binding alone and says nothing."""
+    binding. An effort.json that cannot be read leaves the binding alone and says nothing.
+    `seen` is filled with the binding as read, so that the caller need not read it again."""
     try:
         if not _usable(session_id):
             return ""
         f = paths.effort_state(session_id)
         state = _json(f)
+        if seen is not None and state:
+            seen.update(state)
         root = paths.work_root(Path(cwd))
         if not state or not root or not paths.same_path(state.get("root", ""), root):
             return ""
