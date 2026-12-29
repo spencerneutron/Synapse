@@ -59,6 +59,9 @@ jobs:
           if git ls-files | grep -nE '[<>:"|?*\\]'; then
             echo "Rename these: Windows cannot check out <>:\"|?* or backslashes in a path."; exit 1
           fi
+      - name: Length limits of our own (warns only, a long file never fails)
+        if: always()
+        run: python3 tools/check-lengths.py
 
   validate:
     runs-on: ubuntu-latest
